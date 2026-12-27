@@ -3,7 +3,7 @@ import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3, Bell, Bot, Check,
   ChevronDown, ChevronRight, CircleHelp, Database, Download, FileBarChart2,
   Eye, EyeOff, FileClock, FilePlus2, Gauge, KeyRound, LayoutDashboard, LockKeyhole,
-  LogOut, Menu, MessageSquareText, MoreHorizontal, Plus, Search, Send,
+  FileText, LogOut, Menu, MessageSquareText, MoreHorizontal, Plus, Search, Send,
   Settings2, ShieldCheck, Sparkles, Table2, Upload, Users, X,
 } from "lucide-react";
 import {
@@ -36,6 +36,40 @@ type Dataset = {
   quality_score: { overall: number; completeness: number; validity: number; uniqueness: number };
   created_at: string;
 };
+type ProfileColumn = {
+  name: string;
+  type: string;
+  semantic_type: string;
+  subtype: string;
+  null_pct: number;
+  distinct_count: number;
+  outlier_count?: number;
+};
+type DatasetProfile = {
+  archetype?: string;
+  duplicate_rows?: number;
+  recommendations?: string[];
+  columns: ProfileColumn[];
+};
+type UploadPreviewTable = {
+  name: string;
+  table_name: string;
+  format: string;
+  columns: string[];
+  profile: DatasetProfile & { row_count: number };
+  sample_rows: Record<string, unknown>[];
+};
+type UploadPreviewFile = { file: File; tables: UploadPreviewTable[] };
+type UploadPlan = { file: File; selectedTables: string[]; typeOverrides: Record<string, Record<string, string>> };
+type Relationship = {
+  left_dataset_id: string;
+  left_dataset_name: string;
+  left_key: string;
+  right_dataset_id: string;
+  right_dataset_name: string;
+  right_key: string;
+  overlap_pct: number;
+};
 type Finding = { title: string; metric: string; detail: string; action: string; confidence: string };
 type Insight = {
   evidence_id: string;
@@ -46,6 +80,17 @@ type Insight = {
   metric_currency: boolean;
   cards: Finding[];
   charts: { category_series: { label: string; value: number }[]; monthly_series: { label: string; value: number }[] };
+  exploratory?: {
+    recommendations: string[];
+    histogram: { label: string; count: number; metric: string }[];
+    correlation_matrix: { name: string; values: { column: string; value: number | null }[] }[];
+    grouped_summary: { label: string; count: number; mean: number; median: number; iqr: number; standard_deviation: number }[];
+    word_frequency: { word: string; count: number }[];
+    ngrams: { phrase: string; count: number }[];
+    tf_idf_keyphrases: { term: string; tf_idf: number }[];
+    entity_candidates: { entity: string; count: number }[];
+    sentiment_distribution: { positive: number; neutral: number; negative: number };
+  };
   quality_score: Dataset["quality_score"];
 };
 type Report = {
@@ -62,6 +107,7 @@ type QueryResult = { columns: string[]; rows: Record<string, unknown>[]; row_cou
 type TeamMember = Pick<User, "id" | "name" | "email" | "role">;
 type AuditEvent = { id: string; ts: string; actor_email: string; actor_role: string; action: string; entity_id: string; status: string };
 type ChatMessage = { role: "user" | "assistant"; text: string; mode?: string; evidence?: string };
+type KnowledgeDocument = { id: string; title: string; source: string; created_at: string; chunk_count: number };
 
 class ApiResponseError extends Error {
   readonly status: number;
@@ -81,7 +127,7 @@ async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers: {
       "X-Requested-With": "AtlasIQ",
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
       ...init.headers,
     },
   });
@@ -91,6 +137,18 @@ async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
   }
   if (response.headers.get("content-type")?.includes("application/json")) return response.json() as Promise<T>;
   return response.text() as Promise<T>;
+}
+
+async function optionalApi<T>(url: string, fallback: T): Promise<T> {
+  try {
+    return await api<T>(url);
+  } catch (reason) {
+    if (reason instanceof ApiResponseError && reason.status === 404) {
+      console.warn(`Optional workspace endpoint is unavailable: ${url}`);
+      return fallback;
+    }
+    throw reason;
+  }
 }
 
 const roleLabels: Record<Role, string> = { admin: "Admin", analyst: "Analyst", stakeholder: "Stakeholder" };
@@ -126,7 +184,7 @@ const roleDescription: Record<Role, string> = {
 const fmt = new Intl.NumberFormat("en-US");
 const money = (value: string | number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(Number(value) || 0);
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
-const can = (user: User, capability: string) => user.capabilities.includes(capability);
+const can = (user: User, capability: string) => user.role === "admin" || user.capabilities.includes(capability);
 
 function Brand() {
   return <div className="brand-lockup">
@@ -254,9 +312,25 @@ function MetricCard({ label, value, note, icon: Icon, tone = "mint" }: { label: 
   </article>;
 }
 
-function Overview({ user, insight, reports, datasets, onSelectDataset, onGo, onGenerate, busy }: {
+function EdaCards({ exploratory, metricLabel, formatMetric }: {
+  exploratory: Insight["exploratory"];
+  metricLabel: string;
+  formatMetric: (value: string | number) => string;
+}) {
+  if (!exploratory) return null;
+  const { histogram, correlation_matrix: correlations, grouped_summary: groups, word_frequency: words, ngrams, tf_idf_keyphrases: keyphrases, entity_candidates: entities, sentiment_distribution: sentiment } = exploratory;
+  return <section className="eda-grid" aria-label="Recommended exploratory analysis">
+    {histogram.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL DISTRIBUTION</p><h2>{metricLabel} histogram</h2></div><span className="tiny-tag">Distribution</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, bottom: 8, left: -20 }}><CartesianGrid stroke="#edf0ea" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 9 }} allowDecimals={false} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></article>}
+    {groups.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">CATEGORY × MEASURE</p><h2>Grouped summary</h2></div><span className="tiny-tag">Mean · median · IQR</span></div><div className="table-scroll eda-table"><table><thead><tr><th>Group</th><th>Rows</th><th>Mean</th><th>Median</th><th>IQR</th><th>Std dev</th></tr></thead><tbody>{groups.map((group) => <tr key={group.label}><td>{group.label}</td><td>{fmt.format(group.count)}</td><td>{formatMetric(group.mean)}</td><td>{formatMetric(group.median)}</td><td>{formatMetric(group.iqr)}</td><td>{formatMetric(group.standard_deviation)}</td></tr>)}</tbody></table></div></article>}
+    {correlations.length > 1 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL RELATIONSHIPS</p><h2>Correlation heatmap</h2></div><span className="tiny-tag">Pearson r</span></div><div className="table-scroll eda-table"><table className="correlation-table"><thead><tr><th>Field</th>{correlations.map((row) => <th key={row.name}>{row.name}</th>)}</tr></thead><tbody>{correlations.map((row) => <tr key={row.name}><th>{row.name}</th>{row.values.map((cell) => <td key={cell.column} style={cell.value === null ? undefined : { backgroundColor: cell.value >= 0 ? `rgba(111, 151, 70, ${Math.abs(cell.value) * .32})` : `rgba(186, 112, 90, ${Math.abs(cell.value) * .32})` }}>{cell.value === null ? "—" : cell.value.toFixed(2)}</td>)}</tr>)}</tbody></table></div></article>}
+    {words.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">TEXT CORPUS</p><h2>Frequent terms & sentiment</h2></div><span className="tiny-tag">Heuristic NLP</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={words.slice(0, 8)} layout="vertical" margin={{ top: 4, right: 8, bottom: 4, left: 3 }}><XAxis type="number" hide /><YAxis type="category" dataKey="word" width={76} axisLine={false} tickLine={false} tick={{ fill: "#687263", fontSize: 9 }} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div><div className="sentiment-row"><span>Positive <b>{sentiment.positive}</b></span><span>Neutral <b>{sentiment.neutral}</b></span><span>Negative <b>{sentiment.negative}</b></span></div><div className="text-enrichment"><span>Keyphrases: {keyphrases.slice(0, 5).map((item) => item.term).join(", ") || "—"}</span><span>Frequent n-grams: {ngrams.slice(0, 4).map((item) => item.phrase).join(", ") || "—"}</span><span>Entity candidates: {entities.slice(0, 5).map((item) => item.entity).join(", ") || "—"}</span></div></article>}
+  </section>;
+}
+
+function Overview({ user, insight, reports, datasets, monitorRole, onSelectDataset, onMonitorRoleChange, onGo, onGenerate, busy }: {
   user: User; insight: Insight | null; reports: Report[]; datasets: Dataset[];
-  onSelectDataset: (id: string) => void; onGo: (view: string) => void;
+  monitorRole: Role; onSelectDataset: (id: string) => void; onMonitorRoleChange: (role: Role) => void;
+  onGo: (view: string) => void;
   onGenerate: () => void; busy: boolean;
 }) {
   const firstMetric = insight?.cards[0];
@@ -266,13 +340,15 @@ function Overview({ user, insight, reports, datasets, onSelectDataset, onGo, onG
   const formatMetric = (value: string | number) => insight?.metric_currency ? money(value) : fmt.format(Number(value) || 0);
   const metricLabel = insight?.metric_name ? insight.metric_name.replace(/_/g, " ") : "tracked value";
   const bestCategory = categoryData[0];
+  const dashboardRole = user.role === "admin" ? monitorRole : user.role;
   const [selectedDataset, setSelectedDataset] = useState(insight?.dataset_id ?? "");
   useEffect(() => setSelectedDataset(insight?.dataset_id ?? ""), [insight?.dataset_id]);
 
   return <div className="page-enter">
     <div className="welcome-row">
-      <div><p className="overline">YOUR WORKSPACE · {roleLabels[user.role].toUpperCase()} VIEW</p><h1>Good morning, {user.name.split(" ")[0]}<span className="greeting-dot">.</span></h1><p className="page-lede">{roleDescription[user.role]}</p></div>
+      <div><p className="overline">YOUR WORKSPACE · {roleLabels[dashboardRole].toUpperCase()} VIEW{user.role === "admin" && monitorRole !== "admin" ? " · ADMIN MONITORING" : ""}</p><h1>Good morning, {user.name.split(" ")[0]}<span className="greeting-dot">.</span></h1><p className="page-lede">{roleDescription[dashboardRole]}</p></div>
       <div className="welcome-actions">
+        {user.role === "admin" && <label className="dataset-select"><ShieldCheck size={15} /><select aria-label="Monitor role" value={monitorRole} onChange={(event) => onMonitorRoleChange(event.target.value as Role)}><option value="admin">Admin view</option><option value="analyst">Monitor Analyst</option><option value="stakeholder">Monitor Stakeholder</option></select><ChevronDown size={14} /></label>}
         {datasets.length > 0 && <label className="dataset-select"><Database size={15} /><select aria-label="Select dataset" value={selectedDataset} onChange={(event) => { setSelectedDataset(event.target.value); onSelectDataset(event.target.value); }}>{datasets.map((dataset) => <option value={dataset.id} key={dataset.id}>{dataset.name}</option>)}</select><ChevronDown size={14} /></label>}
         {can(user, "report:generate") && <button className="button button-dark" onClick={onGenerate} disabled={busy}><FilePlus2 size={16} />{busy ? "Preparing…" : "New report"}</button>}
       </div>
@@ -280,11 +356,11 @@ function Overview({ user, insight, reports, datasets, onSelectDataset, onGo, onG
     {!insight ? <section className="surface-card empty-state dashboard-empty">
       <Database size={27} />
       <b>No data in this workspace yet</b>
-      <span>{can(user, "dataset:upload") ? "Add your own CSV or JSON data to begin exploring." : "Ask a workspace Admin or Analyst to add data or publish an analysis."}</span>
+      <span>{can(user, "dataset:upload") ? "Add data in a supported tabular, text, or archive format to begin exploring." : "Ask a workspace Admin or Analyst to add data or publish an analysis."}</span>
       {can(user, "dataset:upload") && <button className="button button-dark" onClick={() => onGo("catalog")}><Upload size={15} /> Add your first dataset</button>}
     </section> : <>
     <section className="metric-grid">
-      <MetricCard label={user.role === "stakeholder" ? "Data health" : `Tracked ${metricLabel}`} value={user.role === "stakeholder" ? `${insight?.quality_score.overall ?? 0}%` : formatMetric(totalAmount)} note={user.role === "stakeholder" ? "Quality checks passed" : `Verified from ${insight?.dataset_name ?? "workspace data"}`} icon={Gauge} tone="mint" />
+      <MetricCard label={dashboardRole === "stakeholder" ? "Data health" : `Tracked ${metricLabel}`} value={dashboardRole === "stakeholder" ? `${insight?.quality_score.overall ?? 0}%` : formatMetric(totalAmount)} note={dashboardRole === "stakeholder" ? "Quality checks passed" : `Verified from ${insight?.dataset_name ?? "workspace data"}`} icon={Gauge} tone="mint" />
       <MetricCard label="Records analyzed" value={fmt.format(insight?.dataset_row_count ?? 0)} note="Across the selected data source" icon={Database} tone="blue" />
       <MetricCard label="Leading category" value={bestCategory?.label ?? "—"} note={bestCategory ? `${money(bestCategory.value)} verified volume` : "No category breakdown"} icon={BarChart3} tone="lilac" />
       <MetricCard label="Published reports" value={String(reports.length).padStart(2, "0")} note={reports.length ? "Ready for your team" : "Create your first brief"} icon={FileBarChart2} tone="amber" />
@@ -315,6 +391,7 @@ function Overview({ user, insight, reports, datasets, onSelectDataset, onGo, onG
         <div className="category-foot"><span className="legend-dot green" /> Top category contributes <b>{bestCategory && totalAmount ? `${Math.round(bestCategory.value / totalAmount * 100)}%` : "—"}</b> of tracked {metricLabel}</div>
       </article>
     </section>
+    <EdaCards exploratory={insight?.exploratory} metricLabel={metricLabel} formatMetric={formatMetric} />
     <section className="lower-grid">
       <article className="surface-card findings-card">
         <div className="section-heading"><div><p className="overline">SIGNALS, NOT NOISE</p><h2>What stands out</h2></div><span className="evidence-ref">{insight?.evidence_id ?? "—"}</span></div>
@@ -338,16 +415,68 @@ function Catalog({ datasets, user, onUpload, onInspect, onCombine, busy }: {
   datasets: Dataset[]; user: User; onUpload: (files: FileList | null) => void;
   onInspect: (id: string) => void; onCombine: () => void; busy: boolean;
 }) {
+  const [dragging, setDragging] = useState(false);
   return <div className="page-enter">
     <div className="page-title-row"><div><p className="overline">THE RAW MATERIAL</p><h1>Data catalog</h1><p className="page-lede">One trusted place for the datasets behind your decisions.</p></div>
-      <div className="welcome-actions">{can(user, "dataset:combine") && <button className="button button-light" onClick={onCombine}><Plus size={16} /> Combine data</button>}{can(user, "dataset:upload") && <label className="button button-dark upload-button"><Upload size={15} />{busy ? "Uploading…" : "Add dataset"}<input type="file" accept=".csv,.json,.jsonl" multiple disabled={busy} onChange={(event) => onUpload(event.target.files)} /></label>}</div>
+      <div className="welcome-actions">{can(user, "dataset:combine") && <button className="button button-light" onClick={onCombine}><Plus size={16} /> Combine data</button>}{can(user, "dataset:upload") && <label className="button button-dark upload-button"><Upload size={15} />{busy ? "Preparing…" : "Add dataset"}<input type="file" accept=".csv,.tsv,.xlsx,.xls,.parquet,.feather,.sqlite,.db,.json,.jsonl,.xml,.yaml,.yml,.txt,.log,.md,.pdf,.zip" multiple disabled={busy} onChange={(event) => { onUpload(event.target.files); event.currentTarget.value = ""; }} /></label>}</div>
     </div>
+    {can(user, "dataset:upload") && <div className={`upload-dropzone ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); onUpload(event.dataTransfer.files); }}>
+      <span className="drop-icon"><Upload size={19} /></span><span><b>Drop files here to add data</b><small>CSV, TSV, Excel, Parquet, Feather, SQLite, JSON, XML, YAML, text, PDF, or ZIP · 12 MB per request</small></span>
+    </div>}
     <div className="catalog-summary"><div className="summary-cell"><span className="summary-icon"><Database size={17} /></span><span><b>{datasets.length}</b><small>Data sources</small></span></div><div className="summary-cell"><span className="summary-icon lavender"><Table2 size={17} /></span><span><b>{fmt.format(datasets.reduce((sum, dataset) => sum + dataset.row_count, 0))}</b><small>Total records</small></span></div><div className="summary-cell"><span className="summary-icon blue"><ShieldCheck size={17} /></span><span><b>{datasets.length ? Math.round(datasets.reduce((sum, dataset) => sum + dataset.quality_score.overall, 0) / datasets.length) : 0}%</b><small>Average data quality</small></span></div></div>
     <section className="surface-card catalog-table-card"><div className="table-heading"><div><h2>Workspace data</h2><p>{can(user, "dataset:upload") ? "Uploaded data is private to this workspace." : "Datasets shared with your workspace."}</p></div><span className="tiny-tag"><span /> Live registry</span></div>
       <div className="table-scroll"><table><thead><tr><th>Dataset</th><th>Format</th><th>Records</th><th>Fields</th><th>Data health</th><th>Added</th><th /></tr></thead><tbody>
         {datasets.map((dataset) => <tr key={dataset.id}><td><div className="dataset-cell"><span className="dataset-file"><Table2 size={17} /></span><span><b>{dataset.name}</b><small>{dataset.table_name}</small></span></div></td><td><span className="format-tag">{dataset.format}</span></td><td>{fmt.format(dataset.row_count)}</td><td>{dataset.column_count}</td><td><span className={`quality-pill ${dataset.quality_score.overall > 90 ? "good" : "review"}`}><span />{dataset.quality_score.overall}%</span></td><td>{new Date(dataset.created_at).toLocaleDateString()}</td><td><button className="icon-quiet" onClick={() => onInspect(dataset.id)} aria-label={`Inspect ${dataset.name}`}><ChevronRight size={17} /></button></td></tr>)}
       </tbody></table></div>
-      {!datasets.length && <div className="empty-state"><Database size={25} /><b>No datasets yet</b><span>Add a CSV or JSON file to start exploring.</span></div>}
+      {!datasets.length && <div className="empty-state"><Database size={25} /><b>No datasets yet</b><span>Add files in supported tabular, text, or archive formats to start exploring.</span></div>}
+    </section>
+  </div>;
+}
+
+function UploadReview({ items, busy, onCancel, onImport }: {
+  items: UploadPreviewFile[];
+  busy: boolean;
+  onCancel: () => void;
+  onImport: (plans: UploadPlan[]) => void;
+}) {
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const keyOf = (fileIndex: number, tableName: string) => `${fileIndex}:${tableName}`;
+  const plans = items.map(({ file, tables }, fileIndex) => {
+    const selectedTables = tables.filter((table) => selected[keyOf(fileIndex, table.table_name)] !== false);
+    const typeOverrides: Record<string, Record<string, string>> = {};
+    for (const table of selectedTables) {
+      const tableOverrides: Record<string, string> = {};
+      for (const column of table.profile.columns) {
+        const override = overrides[`${keyOf(fileIndex, table.table_name)}:${column.name}`];
+        if (override) tableOverrides[column.name] = override;
+      }
+      if (Object.keys(tableOverrides).length) typeOverrides[table.table_name] = tableOverrides;
+    }
+    return { file, selectedTables: selectedTables.map((table) => table.table_name), typeOverrides };
+  });
+  const importCount = plans.filter((plan) => plan.selectedTables.length > 0).length;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onCancel(); }}>
+    <section className="surface-card upload-review-modal" role="dialog" aria-modal="true" aria-labelledby="upload-review-title">
+      <div className="modal-header"><div><p className="overline">INGESTION PREVIEW</p><h2 id="upload-review-title">Review your data</h2><p className="page-lede">Check detected sheets, columns, and field types before importing.</p></div><button className="icon-quiet" onClick={onCancel} disabled={busy} aria-label="Close"><X size={18} /></button></div>
+      <div className="upload-review-list">
+        {items.map(({ file, tables }, fileIndex) => <section className="upload-file-preview" key={`${file.name}-${file.lastModified}`}>
+          <div className="upload-file-heading"><span className="dataset-file"><Table2 size={17} /></span><span><b>{file.name}</b><small>{(file.size / 1024 / 1024).toFixed(2)} MB · {tables.length} table{tables.length === 1 ? "" : "s"}</small></span></div>
+          {tables.map((table) => {
+            const tableKey = keyOf(fileIndex, table.table_name);
+            const included = selected[tableKey] !== false;
+            return <article className="upload-table-preview" key={tableKey}>
+              <label className="upload-table-heading"><input type="checkbox" checked={included} onChange={(event) => setSelected((current) => ({ ...current, [tableKey]: event.target.checked }))} /><span><b>{table.name}</b><small>{table.profile.archetype} · {fmt.format(table.profile.row_count)} rows · {table.profile.columns.length} columns</small></span></label>
+              <div className="upload-column-list">{table.profile.columns.map((column) => {
+                const overrideKey = `${tableKey}:${column.name}`;
+                return <label className="upload-column-type" key={column.name}><span><b>{column.name}</b><small>{column.semantic_type} · {column.null_pct}% missing</small></span><select aria-label={`Detected type for ${column.name}`} value={overrides[overrideKey] ?? ""} onChange={(event) => setOverrides((current) => ({ ...current, [overrideKey]: event.target.value }))}><option value="">Automatic: {column.semantic_type}</option>{["numerical", "categorical", "temporal", "identifier", "text", "geospatial"].map((kind) => <option value={kind} key={kind}>{kind}</option>)}</select></label>;
+              })}</div>
+              {table.sample_rows.length > 0 && <div className="table-scroll upload-sample-table"><table><thead><tr>{table.columns.slice(0, 8).map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{table.sample_rows.slice(0, 4).map((row, rowIndex) => <tr key={rowIndex}>{table.columns.slice(0, 8).map((column) => <td key={column}>{String(row[column] ?? "—").slice(0, 100)}</td>)}</tr>)}</tbody></table></div>}
+            </article>;
+          })}
+        </section>)}
+      </div>
+      <div className="upload-review-actions"><span>Only selected tables are imported. Large files are limited to 25,000 rows per table.</span><button className="button button-light" onClick={onCancel} disabled={busy}>Cancel</button><button className="button button-dark" onClick={() => onImport(plans)} disabled={busy || importCount === 0}>{busy ? <span className="spinner" /> : <Upload size={15} />}{busy ? "Importing…" : `Import ${importCount} file${importCount === 1 ? "" : "s"}`}</button></div>
     </section>
   </div>;
 }
@@ -361,7 +490,12 @@ function ReportsView({ reports, user, hasDatasets, onGenerate, busy, onDownload 
   </div>;
 }
 
-function Assistant({ messages, onAsk, busy, hasData, canUpload, onOpenCatalog }: { messages: ChatMessage[]; onAsk: (question: string) => void; busy: boolean; hasData: boolean; canUpload: boolean; onOpenCatalog: () => void }) {
+function Assistant({ messages, onAsk, busy, hasData, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge }: {
+  messages: ChatMessage[]; onAsk: (question: string) => void; busy: boolean; hasData: boolean; canUpload: boolean;
+  knowledgeDocuments: KnowledgeDocument[]; canManageKnowledge: boolean; onOpenCatalog: () => void;
+  onAddKnowledge: (document: { title: string; source: string; content: string }) => Promise<boolean>;
+  onDeleteKnowledge: (id: string) => void;
+}) {
   const [question, setQuestion] = useState("");
   const suggestions = ["What stands out in the latest results?", "Which category is leading?", "How healthy is this data?"];
   const send = (event: FormEvent) => { event.preventDefault(); if (!question.trim() || busy) return; onAsk(question.trim()); setQuestion(""); };
@@ -374,20 +508,53 @@ function Assistant({ messages, onAsk, busy, hasData, canUpload, onOpenCatalog }:
           <div className="message assistant-message"><span className="message-avatar"><Bot size={16} /></span><div><p>Hi {`there`}. I can help unpack the published analysis in this workspace. Ask me about a trend, a category, or what a report means.</p><small>Grounded in your workspace insights</small></div></div>
           {messages.map((message, index) => <div className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={`${index}-${message.text.slice(0, 16)}`}>
             {message.role === "assistant" && <span className="message-avatar"><Bot size={16} /></span>}
-            <div className="message-bubble"><p>{message.text}</p>{message.evidence && <small><ShieldCheck size={12} /> Evidence {message.evidence} · {message.mode === "openai-responses" ? "AI-assisted" : "Evidence-only mode"}</small>}</div>
+            <div className="message-bubble"><p>{message.text}</p>{message.evidence && <small><ShieldCheck size={12} /> Evidence {message.evidence} · {message.mode === "gemini-generate-content" ? "Live LLM" : message.mode === "evidence-summary" ? "Evidence-only" : "RAG-assisted"}</small>}</div>
           </div>)}
           {busy && <div className="thinking"><span /><span /><span /> AtlasIQ is reviewing the evidence</div>}
         </div>
         {!messages.length && <div className="suggestion-row">{suggestions.map((suggestion) => <button key={suggestion} onClick={() => onAsk(suggestion)}>{suggestion}<ArrowRight size={13} /></button>)}</div>}
         <form className="message-compose" onSubmit={send}><input aria-label="Ask about your reports" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about your reports…" maxLength={1000} /><button className="send-button" disabled={!question.trim() || busy} aria-label="Send question"><Send size={17} /></button></form>
-        <p className="ai-disclaimer"><LockKeyhole size={12} /> Raw rows are not sent to the AI provider. Answers should be checked against cited evidence.</p>
+        <p className="ai-disclaimer"><LockKeyhole size={12} /> Raw dataset rows are not sent to the LLM. Retrieved workspace notes may be sent when Gemini is configured. Check answers against cited evidence.</p>
       </section>
       <aside className="assistant-side">
         <div className="surface-card assistant-note"><span className="note-sparkle"><Sparkles size={16} /></span><p className="overline">HOW ATLASIQ THINKS</p><h3>Evidence first.<br />Words second.</h3><p>Core metrics are calculated by the analytics engine. The assistant explains those verified summaries — it does not invent the math.</p><div className="note-divider" /><div className="note-step"><span>01</span><p><b>Numbers are computed</b><small>From the selected workspace data</small></p><Check size={15} /></div><div className="note-step"><span>02</span><p><b>Context is added</b><small>Using published reports and evidence IDs</small></p><Check size={15} /></div></div>
         <div className="assistant-privacy"><ShieldCheck size={17} /><span><b>Your workspace stays yours</b><small>Access follows your assigned role. Each question is recorded in the audit trail.</small></span></div>
       </aside>
     </div> : <section className="surface-card empty-state dashboard-empty"><Database size={27} /><b>No workspace data to analyze yet</b><span>{canUpload ? "Add a dataset before asking AtlasIQ to analyze your data." : "Ask a workspace Admin or Analyst to add data before asking AtlasIQ to analyze it."}</span>{canUpload && <button className="button button-dark" onClick={onOpenCatalog}>Open data catalog</button>}</section>}
+    <KnowledgeLibrary documents={knowledgeDocuments} canManage={canManageKnowledge} busy={busy} onAdd={onAddKnowledge} onDelete={onDeleteKnowledge} />
   </div>;
+}
+
+function KnowledgeLibrary({ documents, canManage, busy, onAdd, onDelete }: {
+  documents: KnowledgeDocument[]; canManage: boolean; busy: boolean;
+  onAdd: (document: { title: string; source: string; content: string }) => Promise<boolean>; onDelete: (id: string) => void;
+}) {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+    const values = new FormData(form);
+    const saved = await onAdd({ title: String(values.get("title")), source: String(values.get("source")), content: String(values.get("content")) });
+    if (saved) form.reset();
+  };
+  return <section className="surface-card knowledge-library">
+    <div className="table-heading"><div><h2>Workspace knowledge</h2><p>Reference notes that can ground answers alongside verified analytics.</p></div><span className="tiny-tag">{documents.length} {documents.length === 1 ? "document" : "documents"}</span></div>
+    {documents.length ? <ul className="knowledge-list">{documents.map((document) => <li key={document.id}>
+      <span className="knowledge-icon"><FileText size={16} /></span>
+      <span className="knowledge-meta"><b>{document.title}</b><small>{document.source} · {document.chunk_count} {document.chunk_count === 1 ? "chunk" : "chunks"}</small></span>
+      {canManage && <button className="icon-quiet" type="button" disabled={busy} aria-label={`Delete ${document.title}`} onClick={() => {
+        if (window.confirm(`Delete “${document.title}” from workspace knowledge?`)) onDelete(document.id);
+      }}><X size={15} /></button>}
+    </li>)}</ul> : <p className="knowledge-empty">No reference notes have been added to this workspace.</p>}
+    {canManage && <form className="combine-form knowledge-form" onSubmit={submit}>
+      <h3>Add a reference note</h3>
+      <label>Title<input name="title" required minLength={2} maxLength={120} placeholder="Revenue recognition policy" /></label>
+      <label>Source<input name="source" maxLength={160} placeholder="Policy handbook or meeting notes" /></label>
+      <label>Content<textarea name="content" required minLength={40} maxLength={100000} rows={5} placeholder="Paste approved workspace guidance or reference text (40–100,000 characters)." /></label>
+      <p className="invite-help"><LockKeyhole size={14} /> With Gemini enabled, retrieved note excerpts are sent to Gemini with each question. Avoid confidential material unless your data policy allows it.</p>
+      <button className="button button-dark" disabled={busy}><Plus size={15} />{busy ? "Adding…" : "Add to workspace knowledge"}</button>
+    </form>}
+  </section>;
 }
 
 function QueryStudio({ datasets, result, onRun, onExport, busy }: { datasets: Dataset[]; result: QueryResult | null; onRun: (query: string) => void; onExport: () => void; busy: boolean }) {
@@ -453,6 +620,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [insight, setInsight] = useState<Insight | null>(null);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [knowledgeDocuments, setKnowledgeDocuments] = useState<KnowledgeDocument[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [queryResult, setQueryResult] = useState<QueryResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -460,7 +628,9 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [busyMember, setBusyMember] = useState("");
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
-  const [inspect, setInspect] = useState<{ dataset: Dataset; profile: { columns: { name: string; type: string; null_pct: number; distinct_count: number }[] } } | null>(null);
+  const [inspect, setInspect] = useState<{ dataset: Dataset; profile: DatasetProfile } | null>(null);
+  const [uploadReview, setUploadReview] = useState<UploadPreviewFile[] | null>(null);
+  const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [combineOpen, setCombineOpen] = useState(false);
   const [combineMode, setCombineMode] = useState("inner");
   const [leftId, setLeftId] = useState("");
@@ -469,6 +639,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [rightKey, setRightKey] = useState("");
   const [combineName, setCombineName] = useState("enriched_data.csv");
   const [activeDatasetId, setActiveDatasetId] = useState("");
+  const [monitoringRole, setMonitoringRole] = useState<Role>("admin");
   const [toastTimer, setToastTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const nav = navItems[user.role];
   const currentPage = nav.find((item) => item.id === view)?.label ?? "Overview";
@@ -481,7 +652,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     setToastTimer(setTimeout(() => setToast(""), 3200));
   }, [toastTimer]);
 
-  const refresh = useCallback(async (datasetId = activeDatasetId) => {
+  const refresh = useCallback(async (datasetId = activeDatasetId, viewAsRole = monitoringRole) => {
     setLoading(true);
     setError("");
     try {
@@ -494,11 +665,17 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           const next = datasetId && items.some((item) => item.id === datasetId) ? datasetId : items[0]?.id ?? "";
           setActiveDatasetId(next);
         }));
+        tasks.push(optionalApi<{ relationships: Relationship[] }>("/api/datasets/relationships", { relationships: [] }).then(({ relationships: items }) => setRelationships(items)));
       }
       if (can(user, "users:manage")) tasks.push(api<{ users: TeamMember[] }>("/api/admin/users").then(({ users }) => setMembers(users)));
       if (can(user, "audit:read")) tasks.push(api<{ events: AuditEvent[] }>("/api/audit").then(({ events: items }) => setEvents(items)));
+      if (can(user, "assistant:ask")) tasks.push(optionalApi<{ documents: KnowledgeDocument[] }>("/api/knowledge", { documents: [] }).then(({ documents }) => setKnowledgeDocuments(documents)));
       await Promise.all(tasks);
-      const insightUrl = datasetId && can(user, "dataset:read") ? `/api/insights/role-view?dataset_id=${encodeURIComponent(datasetId)}` : "/api/insights/role-view";
+      const insightParams = new URLSearchParams();
+      if (datasetId && can(user, "dataset:read")) insightParams.set("dataset_id", datasetId);
+      if (user.role === "admin" && viewAsRole !== "admin") insightParams.set("view_as", viewAsRole);
+      const query = insightParams.toString();
+      const insightUrl = `/api/insights/role-view${query ? `?${query}` : ""}`;
       try {
         const result = await api<Insight>(insightUrl);
         setInsight(result);
@@ -516,7 +693,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     } finally {
       setLoading(false);
     }
-  }, [activeDatasetId, user]);
+  }, [activeDatasetId, monitoringRole, user]);
 
   useEffect(() => { void refresh(""); }, [user.id, user.role]);
   useEffect(() => {
@@ -543,18 +720,98 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     await refresh(activeDatasetId);
   }, "Verified report published.");
 
-  const uploadFiles = (files: FileList | null) => {
+  const prepareUploads = (files: FileList | null) => {
     if (!files) return;
     void runAction(async () => {
-      for (const file of Array.from(files)) await api("/api/datasets/upload", { method: "POST", body: JSON.stringify({ filename: file.name, content: await file.text() }) });
-      await refresh("");
-    }, "Your data is ready to explore.");
+      const previews: UploadPreviewFile[] = [];
+      for (const file of Array.from(files)) {
+        const formData = new FormData();
+        formData.append("file", file, file.name);
+        const preview = await api<{ datasets: UploadPreviewTable[] }>("/api/datasets/upload?preview=1", { method: "POST", body: formData });
+        previews.push({ file, tables: preview.datasets });
+      }
+      setUploadReview(previews);
+    }, "Preview ready. Review the detected data before importing.");
   };
 
+  const importUploads = (plans: UploadPlan[]) => void runAction(async () => {
+    for (const plan of plans) {
+      if (!plan.selectedTables.length) continue;
+      const formData = new FormData();
+      formData.append("file", plan.file, plan.file.name);
+      formData.append("selected_sheets", JSON.stringify(plan.selectedTables));
+      formData.append("type_overrides", JSON.stringify(plan.typeOverrides));
+      await api("/api/datasets/upload", { method: "POST", body: formData });
+    }
+    setUploadReview(null);
+    await refresh("");
+  }, "Your data is ready to explore.");
+
+    const addKnowledge = async (document: { title: string; source: string; content: string }) => {
+      setActionBusy(true);
+      setError("");
+      try {
+        await api("/api/knowledge", { method: "POST", body: JSON.stringify(document) });
+        notify("Workspace knowledge added.");
+        await refresh(activeDatasetId);
+        return true;
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Could not add workspace knowledge.");
+        return false;
+      } finally {
+        setActionBusy(false);
+      }
+    };
+
+    const deleteKnowledge = (id: string) => void runAction(async () => {
+      await api(`/api/knowledge/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await refresh(activeDatasetId);
+    }, "Workspace knowledge deleted.");
+
   const inspectDataset = (id: string) => void runAction(async () => {
-    const response = await api<{ dataset: Dataset & { profile: { columns: { name: string; type: string; null_pct: number; distinct_count: number }[] } } }>(`/api/datasets/${id}`);
+    const response = await api<{ dataset: Dataset & { profile: DatasetProfile } }>(`/api/datasets/${id}`);
     setInspect({ dataset: response.dataset, profile: response.dataset.profile });
   });
+
+  const autoCleanDataset = () => {
+    if (!inspect) return;
+    void runAction(async () => {
+      const result = await api<{ removed_rows: number }>(`/api/datasets/${inspect.dataset.id}/clean`, { method: "POST" });
+      const response = await api<{ dataset: Dataset & { profile: DatasetProfile } }>(`/api/datasets/${inspect.dataset.id}`);
+      setInspect({ dataset: response.dataset, profile: response.dataset.profile });
+      await refresh(activeDatasetId);
+      notify(`Data cleaned. Removed ${result.removed_rows} duplicate rows.`);
+    });
+  };
+
+  const openCombine = () => {
+    if (datasets.length < 2) {
+      setError("Add at least two datasets before combining them.");
+      return;
+    }
+    const left = datasets[0];
+    const right = datasets[1];
+    setLeftId(left.id);
+    setRightId(right.id);
+    const candidate = relationships.find((relation) => relation.left_dataset_id === left.id && relation.right_dataset_id === right.id)
+      ?? relationships.find((relation) => relation.left_dataset_id === right.id && relation.right_dataset_id === left.id);
+    if (candidate) {
+      const reversed = candidate.left_dataset_id === right.id;
+      setLeftKey(reversed ? candidate.right_key : candidate.left_key);
+      setRightKey(reversed ? candidate.left_key : candidate.right_key);
+    } else {
+      setLeftKey("");
+      setRightKey("");
+    }
+    setCombineOpen(true);
+  };
+
+  const applyRelationship = (relation: Relationship) => {
+    setLeftId(relation.left_dataset_id);
+    setRightId(relation.right_dataset_id);
+    setLeftKey(relation.left_key);
+    setRightKey(relation.right_key);
+  };
 
   const combineDatasets = (event: FormEvent) => {
     event.preventDefault();
@@ -611,17 +868,14 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
 
   const content = (() => {
     if (loading && !insight) return <div className="loading-screen"><span className="spinner dark" /><b>Preparing your workspace…</b></div>;
-    if (view === "overview") return <Overview user={user} insight={insight} reports={reports} datasets={datasets} onSelectDataset={(id) => void refresh(id)} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
-    if (view === "catalog") return <Catalog datasets={datasets} user={user} onUpload={uploadFiles} onInspect={inspectDataset} onCombine={() => {
-      if (datasets.length < 2) { setError("Add at least two datasets before combining them."); return; }
-      setLeftId(datasets[0].id); setRightId(datasets[1].id); setCombineOpen(true);
-    }} busy={actionBusy} />;
+    if (view === "overview") return <Overview user={user} insight={insight} reports={reports} datasets={datasets} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
+    if (view === "catalog") return <Catalog datasets={datasets} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} busy={actionBusy} />;
     if (view === "reports") return <ReportsView reports={reports} user={user} hasDatasets={datasets.length > 0} onGenerate={generateReport} busy={actionBusy} onDownload={downloadReport} />;
-    if (view === "assistant") return <Assistant messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} onOpenCatalog={() => setView("catalog")} />;
+    if (view === "assistant") return <Assistant messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} />;
     if (view === "sql" && can(user, "sql:execute")) return <QueryStudio datasets={datasets} result={queryResult} onRun={runQuery} onExport={exportQuery} busy={actionBusy} />;
     if (view === "team" && can(user, "users:manage")) return <Team members={members} user={user} onRoleChange={updateRole} busy={busyMember} onNotify={notify} />;
     if (view === "audit" && can(user, "audit:read")) return <Audit events={events} />;
-    return <Overview user={user} insight={insight} reports={reports} datasets={datasets} onSelectDataset={(id) => void refresh(id)} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
+    return <Overview user={user} insight={insight} reports={reports} datasets={datasets} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
   })();
 
   return <div className="app-frame">
@@ -637,8 +891,17 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       <div className="content-area">{error && <div className="global-error" role="alert"><CircleHelp size={16} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={15} /></button></div>}{content}</div>
     </main>
     {toast && <div className="toast-message"><Check size={16} />{toast}</div>}
-    {inspect && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setInspect(null); }}><section className="surface-card detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title"><div className="modal-header"><div><p className="overline">DATA PROFILE</p><h2 id="detail-title">{inspect.dataset.name}</h2></div><button className="icon-quiet" onClick={() => setInspect(null)} aria-label="Close"><X size={18} /></button></div><div className="profile-stats"><div><b>{fmt.format(inspect.dataset.row_count)}</b><small>Records</small></div><div><b>{inspect.dataset.quality_score.overall}%</b><small>Quality score</small></div><div><b>{inspect.dataset.column_count}</b><small>Fields</small></div></div><div className="table-scroll"><table><thead><tr><th>Field</th><th>Detected type</th><th>Missing</th><th>Unique</th></tr></thead><tbody>{inspect.profile.columns.map((column) => <tr key={column.name}><td>{column.name}</td><td>{column.type}</td><td>{column.null_pct}%</td><td>{fmt.format(column.distinct_count)}</td></tr>)}</tbody></table></div></section></div>}
-    {combineOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCombineOpen(false); }}><section className="surface-card detail-modal combine-modal" role="dialog" aria-modal="true" aria-labelledby="combine-title"><div className="modal-header"><div><p className="overline">DATA PREPARATION</p><h2 id="combine-title">Combine datasets</h2></div><button className="icon-quiet" onClick={() => setCombineOpen(false)} aria-label="Close"><X size={18} /></button></div><form className="combine-form" onSubmit={combineDatasets}><label>First dataset<select value={leftId} onChange={(event) => { setLeftId(event.target.value); setLeftKey(""); }}>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><label>Second dataset<select value={rightId} onChange={(event) => { setRightId(event.target.value); setRightKey(""); }}>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><label>How should records be combined?<select value={combineMode} onChange={(event) => setCombineMode(event.target.value)}><option value="inner">Match rows (inner join)</option><option value="left">Keep all from first (left join)</option><option value="union">Append rows (union)</option></select></label>{combineMode !== "union" && <div className="key-pair"><label>First join field<select required value={leftKey} onChange={(event) => setLeftKey(event.target.value)}><option value="">Choose field</option>{(currentLeft?.columns ?? []).map((column) => <option key={column}>{column}</option>)}</select></label><span>=</span><label>Second join field<select required value={rightKey} onChange={(event) => setRightKey(event.target.value)}><option value="">Choose field</option>{(currentRight?.columns ?? []).map((column) => <option key={column}>{column}</option>)}</select></label></div>}<label>New dataset name<input value={combineName} onChange={(event) => setCombineName(event.target.value)} required /></label><button className="button button-dark full-button" disabled={actionBusy}><Settings2 size={15} />Create combined dataset</button></form></section></div>}
+    {uploadReview && <UploadReview items={uploadReview} busy={actionBusy} onCancel={() => setUploadReview(null)} onImport={importUploads} />}
+    {inspect && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setInspect(null); }}>
+      <section className="surface-card detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+        <div className="modal-header"><div><p className="overline">DATA PROFILE</p><h2 id="detail-title">{inspect.dataset.name}</h2><p className="page-lede">{inspect.profile.archetype ?? "Cross-Sectional / Tabular"}</p></div><button className="icon-quiet" onClick={() => setInspect(null)} aria-label="Close"><X size={18} /></button></div>
+        <div className="profile-stats"><div><b>{fmt.format(inspect.dataset.row_count)}</b><small>Records</small></div><div><b>{inspect.dataset.quality_score.overall}%</b><small>Quality score</small></div><div><b>{inspect.dataset.column_count}</b><small>Fields</small></div><div><b>{fmt.format(inspect.profile.duplicate_rows ?? 0)}</b><small>Duplicate rows</small></div></div>
+        {!!inspect.profile.recommendations?.length && <div className="profile-recommendations"><b>Suggested analysis</b><div>{inspect.profile.recommendations.map((recommendation) => <span key={recommendation}>{recommendation.replace(/-/g, " ")}</span>)}</div></div>}
+        <div className="table-scroll"><table><thead><tr><th>Field</th><th>Detected type</th><th>Missing</th><th>Unique</th><th>Outliers</th></tr></thead><tbody>{inspect.profile.columns.map((column) => <tr key={column.name}><td>{column.name}</td><td>{column.semantic_type ?? column.type}{column.subtype ? ` · ${column.subtype}` : ""}</td><td>{column.null_pct}%</td><td>{fmt.format(column.distinct_count)}</td><td>{column.outlier_count ?? "—"}</td></tr>)}</tbody></table></div>
+        {can(user, "dataset:upload") && <button className="button button-dark full-button" onClick={autoCleanDataset} disabled={actionBusy}><Settings2 size={15} />{actionBusy ? "Cleaning…" : "Auto-clean & normalize"}</button>}
+      </section>
+    </div>}
+    {combineOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCombineOpen(false); }}><section className="surface-card detail-modal combine-modal" role="dialog" aria-modal="true" aria-labelledby="combine-title"><div className="modal-header"><div><p className="overline">DATA PREPARATION</p><h2 id="combine-title">Combine datasets</h2></div><button className="icon-quiet" onClick={() => setCombineOpen(false)} aria-label="Close"><X size={18} /></button></div><form className="combine-form" onSubmit={combineDatasets}>{relationships.length > 0 && <div className="relation-suggestions"><b>Detected join candidates</b>{relationships.slice(0, 5).map((relation) => <button type="button" className="relation-suggestion" key={`${relation.left_dataset_id}:${relation.left_key}:${relation.right_dataset_id}:${relation.right_key}`} onClick={() => applyRelationship(relation)}><span><b>{relation.left_dataset_name}.{relation.left_key}</b><small>↔ {relation.right_dataset_name}.{relation.right_key}</small></span><i>{relation.overlap_pct}% overlap</i></button>)}</div>}<label>First dataset<select value={leftId} onChange={(event) => { setLeftId(event.target.value); setLeftKey(""); }}>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><label>Second dataset<select value={rightId} onChange={(event) => { setRightId(event.target.value); setRightKey(""); }}>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><label>How should records be combined?<select value={combineMode} onChange={(event) => setCombineMode(event.target.value)}><option value="inner">Match rows (inner join)</option><option value="left">Keep all from first (left join)</option><option value="union">Append rows (union)</option></select></label>{combineMode !== "union" && <div className="key-pair"><label>First join field<select required value={leftKey} onChange={(event) => setLeftKey(event.target.value)}><option value="">Choose field</option>{(currentLeft?.columns ?? []).map((column) => <option key={column}>{column}</option>)}</select></label><span>=</span><label>Second join field<select required value={rightKey} onChange={(event) => setRightKey(event.target.value)}><option value="">Choose field</option>{(currentRight?.columns ?? []).map((column) => <option key={column}>{column}</option>)}</select></label></div>}<label>New dataset name<input value={combineName} onChange={(event) => setCombineName(event.target.value)} required /></label><button className="button button-dark full-button" disabled={actionBusy}><Settings2 size={15} />Create combined dataset</button></form></section></div>}
   </div>;
 }
 

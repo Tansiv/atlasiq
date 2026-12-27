@@ -2,93 +2,122 @@
 
 [![AtlasIQ CI](https://github.com/Tansiv/atlasiq/actions/workflows/ci.yml/badge.svg)](https://github.com/Tansiv/atlasiq/actions/workflows/ci.yml)
 
-AtlasIQ is a role-aware business intelligence workspace for turning business data into decisions people can verify. The interface is built with React, Vite, TypeScript, and Recharts; the Node.js API supplies authentication, deterministic analysis, report generation, and an optional grounded AI assistant.
+AtlasIQ is a role-aware business intelligence workspace for small teams that need to inspect operational data, validate key measures, and share evidence-backed reports. The browser provides interactive dashboards and charts. A Node API owns authentication, workspace authorization, dataset processing, reporting, and optional AI responses.
 
-## Run locally
+## Business value
+
+- Ingest CSV/TSV, XLS/XLSX, Parquet, Feather, SQLite/DB, JSON/JSONL, XML, YAML, text/log/Markdown, PDF, and ZIP bundles into the common row-based dataset store.
+- Preview imported worksheets/tables and sample rows, override detected column types, and inspect archetype, missingness, duplicate rows, IQR/Z-score outliers, and candidate join keys.
+- Flatten nested object fields into dot-notation columns and split nested object arrays into related child tables. Excel sheets and SQLite tables import as separate datasets.
+- Normalize data with duplicate removal and whitespace/empty-value cleanup; roles and workspace boundaries apply to uploads and clean operations.
+- Combine datasets with an inner join, left join, or union, then analyze the result.
+- Use the bounded read-only SQL studio for filters, grouping, sorting, and `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX` aggregates.
+- Review deterministic role-aware insights and publish reports with evidence identifiers.
+- Ask questions about verified summaries. When Gemini is configured, it receives summary and report context rather than raw dataset rows.
+- Add workspace knowledge notes for RAG. With Gemini configured, AtlasIQ embeds and retrieves relevant chunks; without a provider key, it uses workspace-scoped keyword retrieval.
+
+The analytics are useful for operational exploration and reporting. They are not a spreadsheet formula engine, a general SQL database, or a substitute for validating business definitions and source data.
+
+## Roles and workspaces
+
+| Role | Workspace access |
+| --- | --- |
+| Admin | Full workspace-scoped access to all Analyst and Stakeholder capabilities, plus member/role management, audit monitoring, and role-specific dashboard previews. |
+| Analyst | Upload and combine data, inspect profiles, run read-only SQL, and publish reports. |
+| Stakeholder | Read published reports and verified summaries and ask questions. Raw dataset browsing, upload, SQL, and report creation are denied by the API. |
+
+The person who registers a workspace becomes its first Admin. Additional users join through single-use invitations. Roles and tenant scope are checked on the API; hiding a control in the UI is not the authorization boundary.
+
+## Architecture
+
+```text
+Browser (React + TypeScript + Vite + Recharts)
+                    |
+            same-origin HTTP API
+                    |
+       Node.js HTTP server (ES modules)
+        |          |             |
+   analytics   auth/RBAC     reports + AI
+        |                        |
+ workspace state store     optional Gemini API
+        |
+ optional Supabase REST persistence
+```
+
+The API is implemented with Node's built-in HTTP server, not Express. Frontend source is TypeScript with strict compiler settings. Backend modules use JavaScript ES modules. The default state store is in memory; optional Supabase persistence uses a single JSON snapshot row. Sessions are held in process memory. This design is for local use and a single API process, not concurrent multi-instance production traffic or high availability.
+
+## Technology
+
+- **Frontend:** React 19, TypeScript, Vite, Recharts, Lucide icons, Manrope.
+- **API:** Node.js 20+, built-in HTTP server, ES modules, built-in crypto and filesystem APIs.
+- **Persistence:** in-memory by default; optional Supabase REST adapter and SQL migrations.
+- **AI:** optional Gemini `generateContent` integration with timeout and bounded output; evidence-only answers work without a provider key.
+- **Deployment:** Dockerfile, Docker Compose, Nginx template, and GitHub Actions CI.
+
+## Local setup
 
 Requirements: Node.js 20 or newer.
 
 ```sh
-npm install
-npm run build
+npm ci
+npm run check
+npm test
 npm start
 ```
 
-Open `http://127.0.0.1:3000`. To work on the UI with Vite hot reload, run `npm run api:dev` and `npm run dev` in separate terminals, then open `http://127.0.0.1:5173`.
+Open `http://127.0.0.1:3000`. For frontend hot reload, run `npm run api:dev` and `npm run dev` in separate terminals, then open `http://127.0.0.1:5173`.
 
-Run the production build and API/security checks:
+The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. The check command validates Node syntax and performs the strict frontend TypeScript check.
 
-```sh
-npm test
-npm run check
-```
+Uploads use multipart streaming with a 12 MiB request cap, a 25,000-row/500-column dataset bound, at most 25 files per request, and ZIP expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
 
-## Accounts and workspace roles
+## Environment configuration
 
-Create an account with your email, name, password, and workspace name to create a private workspace. The account owner becomes its initial Admin; new users cannot choose their own role. Admins can invite Analysts and Stakeholders or update member roles from Team & access. An Admin cannot demote their own account. New installations contain no pre-created accounts or sample datasets.
+Copy `.env.example` to `.env` for local configuration. The API reads these values on startup. Keep the file outside source control; `.env` and `.env.*` are ignored, and `.env.example` contains placeholders only.
 
-## Visual system
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `PORT` | No | API port; defaults to `3000`. |
+| `HOST` | No | Bind address; defaults to `127.0.0.1`. |
+| `SESSION_SECRET` | Production | Session signing secret; production requires at least 32 characters. |
+| `SUPABASE_URL` | No | HTTPS Supabase project URL. Set together with the service role key. |
+| `SUPABASE_SERVICE_ROLE_KEY` | No | Server-only Supabase credential. Never expose it to frontend code. |
+| `GEMINI_API_KEY` | No | Enables Gemini-assisted answers. |
+| `GEMINI_MODEL` | No | Gemini answer model; defaults to `gemini-2.5-flash`. |
+| `GEMINI_EMBEDDING_MODEL` | No | Gemini embedding model; defaults to `gemini-embedding-001`. |
 
-- **Palette:** forest green for workspace framing, warm off-white for the working canvas, restrained sage for primary actions, and a soft lime accent for verified status.
-- **Hierarchy:** concise overlines establish context; large page titles and compact metric cards put the decision in focus; evidence IDs and data-quality details stay available without competing with the finding.
-- **Interaction:** navigation and forms use consistent 8px controls, visible keyboard focus, responsive tables, clear loading/error states, and reduced-motion support. Red is reserved for security or error states.
-- **Brand mark:** a geometric Atlas “A” is paired with the lowercase AtlasIQ wordmark; the mark is inline SVG, so the interface has no remote logo dependency.
+To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_state_store.sql` in the project. The separate `20261225000000_workspace_security.sql` migration is a schema foundation and is not connected to the current Node authentication flow. Without Supabase settings the API starts with empty in-memory state; restarting it clears accounts, sessions, and data.
 
-## Product and access rules
+## Security practices
 
-- **Admin:** governs workspace membership and access; can inspect data, run analysis, publish reports, and review the audit trail.
-- **Analyst:** can upload CSV/JSON/JSONL, profile and combine data, run constrained read-only SQL, and publish reports.
-- **Stakeholder:** can see verified dashboard summaries and published reports and ask questions; raw dataset browsing, upload, SQL, and report creation are denied by the API.
-- API endpoints check permissions independently of the UI. Workspaces scope their dataset registry, team directory, reports, SQL tables, and audit trail.
-- The analytics engine computes aggregates and quality measures deterministically. Optional AI receives the verified summary and report context, not raw dataset rows; configure it only if your data-handling policy allows the provider.
+- Passwords are stored as salted scrypt hashes. Session cookies are `HttpOnly` and `SameSite=Strict`; production cookies also use `Secure`.
+- Write requests require the same-origin check or the app's custom request header. API handlers enforce capability and workspace checks.
+- Login, registration, invitation, and assistant endpoints have request limits. JSON bodies have a size cap.
+- SQL accepts a constrained read-only grammar and rejects comments, statement separators, and write/admin commands. Query results are bounded.
+- Uploads validate extension, declared MIME type, and binary signatures where formats provide them. Text encodings fall back from UTF-8 to Windows-1252; CSV/TSV parsing validates quoted records and headers. CSV exports neutralize spreadsheet formula prefixes.
+- Browser code does not receive database or AI credentials. Optional AI requests contain verified summaries and report excerpts, so enable the provider only when that data flow is approved for your workspace.
+- RAG documents are workspace-scoped and can be added or deleted by Admins and Analysts. With Gemini enabled, document chunks are embedded and relevant excerpts are sent with the question; without it, keyword retrieval runs locally. Documents are capped at 100,000 characters.
+- Keep production credentials in the hosting environment or a secret manager. Do not use `VITE_` prefixes for server secrets, commit `.env`, or print secret values in logs.
 
-## Supabase and Gemini setup
+Before a multi-instance or regulated production deployment, replace the single snapshot store and process-local sessions with a supported concurrent persistence/session architecture, connect the database's tenant authorization model, and review provider/data-retention requirements. Current Supabase snapshot writes can be delayed after a response and assume one API process.
 
-The API can persist workspace users, dataset contents, reports, invitations, and audit events in Supabase. It uses the Supabase service role key only on the Node server. Without Supabase settings it keeps state in memory, and starts empty. The browser never receives database or Gemini credentials.
-
-1. Create a Supabase project in the [Supabase dashboard](https://supabase.com/dashboard) and wait for it to finish provisioning.
-2. Open **SQL Editor**, create a query, paste the contents of `supabase/migrations/20261226000000_app_state_store.sql`, and run it. This creates the private server persistence table. The existing `20261225000000_workspace_security.sql` is a separate Supabase Auth schema foundation; the current Node API does not use Supabase Auth, so it is not needed for this integration.
-3. In Supabase **Project Settings → API**, copy the project URL and the **service_role** key. Treat the service role key as a server secret; never add it to frontend variables or commit it.
-4. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/app/apikey).
-5. In the project root, copy `.env.example` to `.env` if `.env` does not already exist, then fill these values:
-
-   ```dotenv
-   SESSION_SECRET=your-random-secret-at-least-32-characters
-   SUPABASE_URL=https://your-project-ref.supabase.co
-   SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
-   GEMINI_API_KEY=your-google-ai-studio-key
-   GEMINI_MODEL=gemini-2.5-flash
-   ```
-
-   `.env` is ignored by Git. Keep the keys there or in your hosting provider’s server environment. Do not use `VITE_` prefixes for these secrets.
-6. Restart the API with `npm start` (or `npm run api:dev`). On startup, the API checks Supabase and loads the saved state. A new project starts empty; create an account to provision its first workspace, then upload your own data. The API removes legacy seeded accounts and sample fixtures while preserving other workspaces. Check `http://127.0.0.1:3000/health`; it reports `database: "supabase"` and `ai_provider: "gemini"` when configured.
-7. Create your account and sign in. New workspace and data changes are saved to Supabase. Ask a question in the AI analyst view to verify Gemini.
-
-Gemini uses the `generateContent` REST endpoint with a bounded response and timeout. The assistant sends verified aggregates, report excerpts, and the user’s question to Google; it does not send raw dataset rows. Without `GEMINI_API_KEY`, the assistant keeps its evidence-only answers.
-
-The current persistence adapter stores one JSON snapshot in a locked-down `app_state` row, matching the existing single-process API architecture. It is suitable for local setup and a single API instance, not concurrent multi-instance production traffic. The app’s custom Node authentication remains in place; the separate workspace security migration is not wired into that auth flow.
-
-## Production and deployment notes
-
-- Provide a unique random `SESSION_SECRET` of at least 32 characters. Production startup fails if it is missing or too short; production cookies are `HttpOnly`, `Secure`, and `SameSite=Strict`.
-- For Docker Compose, provide `SESSION_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `GEMINI_API_KEY` in the deployment environment.
-- Supabase persistence currently uses one JSON snapshot row and assumes one API process. Move to normalized repositories and Supabase Auth/RLS before multi-instance production use.
-- The read-only SQL parser rejects DDL/DML, comments, and multi-statement input; CSV export neutralizes spreadsheet formulas.
-
-## Structure
+## Repository map
 
 ```text
-frontend/
-  src/main.tsx             React dashboard, auth flow, role-aware workspaces
-  src/styles.css           Responsive design system and component styling
-  vite.config.ts           Vite build and API proxy
-backend/
-  server.mjs               Node HTTP API, auth, RBAC, reports, and assistant
-  config.mjs               Runtime configuration and role capabilities
-  lib/analytics.mjs        CSV profiling, quality scoring, outliers, joins
-  lib/insights.mjs         Deterministic role-aware insights and reports
-  lib/security.mjs         Password hashing, session signing, CSRF, exports
-  lib/sqlEngine.mjs        Restricted read-only SQL execution
-supabase/migrations/       Tenant schema and row-level security policies
-deploy/                    Production Docker and Nginx templates
+frontend/src/main.tsx        React application, role-aware views, API client
+frontend/src/styles.css      Responsive design system and component styling
+frontend/vite.config.ts      Vite build and API proxy
+backend/server.mjs           HTTP API, authentication, RBAC, reports, assistant
+backend/config.mjs           Runtime configuration and role capabilities
+backend/lib/analytics.mjs    CSV parsing, dataset profiling, and combination
+backend/lib/ingestion.mjs    Format validation and parsers for universal ingestion
+backend/lib/insights.mjs     Deterministic insights and report content
+backend/lib/rag.mjs          Gemini embeddings and workspace-scoped retrieval
+backend/lib/security.mjs     Password/session helpers, headers, CSRF, CSV safety
+backend/lib/sqlEngine.mjs    Bounded read-only SQL execution
+backend/lib/supabaseStore.mjs Optional Supabase snapshot adapter
+backend/tests/ingestion.test.mjs  Parser fixtures for supported upload formats
+backend/tests/e2e.test.mjs   API, role, upload, and security end-to-end checks
+supabase/migrations/         Database schema foundations
+deploy/                      Container and Nginx templates
 ```

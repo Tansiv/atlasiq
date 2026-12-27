@@ -9,6 +9,7 @@ export function executeSafeSql(rawSql, datasetMap) {
   const start = performance.now();
   const sql = String(rawSql ?? "").trim();
   if (!sql) throw { status: 400, code: "EMPTY_SQL", message: "SQL query cannot be empty." };
+  if (sql.length > 10_000) throw { status: 413, code: "SQL_TOO_LONG", message: "SQL queries are limited to 10,000 characters." };
   if (sql.includes(";") || sql.includes("--") || sql.includes("/*") || sql.includes("*/")) {
     throw { status: 400, code: "UNSAFE_SQL", message: "Multi-statement queries and SQL comments are blocked." };
   }
@@ -91,6 +92,9 @@ export function executeSafeSql(rawSql, datasetMap) {
       });
 
   const hasAgg = selectTokens.some((s) => s.agg !== null);
+  if (selectTokens.length === 0 || new Set(selectTokens.map((token) => token.alias.toLowerCase())).size !== selectTokens.length) {
+    throw { status: 400, code: "INVALID_SELECT", message: "SELECT fields must have unique output names." };
+  }
   const groupCols = groupPart
     ? groupPart.split(",").map((g) => {
         const col = g.trim();
@@ -98,6 +102,9 @@ export function executeSafeSql(rawSql, datasetMap) {
         return col;
       })
     : [];
+  if ((hasAgg || groupCols.length > 0) && selectTokens.some((token) => token.agg === null && !groupCols.includes(token.col))) {
+    throw { status: 400, code: "INVALID_GROUPING", message: "Selected columns without an aggregate must appear in GROUP BY." };
+  }
 
   const computeAgg = (groupRows, expr) => {
     if (!expr.agg) return groupRows[0]?.[expr.col] ?? null;
@@ -128,13 +135,13 @@ export function executeSafeSql(rawSql, datasetMap) {
       groups.set("__all__", rows);
     }
     for (const gRows of groups.values()) {
-      const outRow = {};
+      const outRow = Object.create(null);
       for (const expr of selectTokens) outRow[expr.alias] = computeAgg(gRows, expr);
       output.push(outRow);
     }
   } else {
     output = rows.map((r) => {
-      const outRow = {};
+      const outRow = Object.create(null);
       for (const expr of selectTokens) outRow[expr.alias] = r[expr.col] ?? null;
       return outRow;
     });
@@ -144,6 +151,9 @@ export function executeSafeSql(rawSql, datasetMap) {
     const om = orderPart.trim().match(/^([a-zA-Z_][a-zA-Z0-9_]*)(?:\s+(ASC|DESC))?$/i);
     if (!om) throw { status: 400, code: "INVALID_ORDER_BY", message: "Unsupported ORDER BY clause." };
     const [, field, dirRaw] = om;
+    if (!selectTokens.some((token) => token.alias === field)) {
+      throw { status: 400, code: "UNKNOWN_ORDER_COLUMN", message: `Unknown output column '${field}' in ORDER BY.` };
+    }
     const dir = (dirRaw ?? "ASC").toUpperCase() === "DESC" ? -1 : 1;
     output.sort((a, b) => {
       const av = a[field];

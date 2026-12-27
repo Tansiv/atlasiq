@@ -26,6 +26,7 @@ export const CONFIG = {
   SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "",
   GEMINI_MODEL: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
+  GEMINI_EMBEDDING_MODEL: process.env.GEMINI_EMBEDDING_MODEL ?? "gemini-embedding-001",
   AI_TIMEOUT_MS: 20_000,
 };
 
@@ -75,6 +76,7 @@ export const ROLE_CAPABILITIES = {
     "report:read",
     "export:csv",
     "assistant:ask",
+    "assistant:manage_knowledge",
   ]),
   analyst: new Set([
     "dataset:read",
@@ -87,6 +89,7 @@ export const ROLE_CAPABILITIES = {
     "report:read",
     "export:csv",
     "assistant:ask",
+    "assistant:manage_knowledge",
   ]),
   stakeholder: new Set([
     "insights:read",

@@ -4,14 +4,16 @@ import { spawn } from "node:child_process";
 
 const PORT = 3678;
 const BASE = `http://127.0.0.1:${PORT}`;
+const GEMINI_PORT = 3679;
+const GEMINI_BASE = `http://127.0.0.1:${GEMINI_PORT}`;
 const cookieOf = (response) => (response.headers.get("set-cookie") ?? "").split(";")[0];
 
-async function req(path, { method = "GET", cookie = "", body, csrf = true } = {}) {
+async function requestAt(base, path, { method = "GET", cookie = "", body, csrf = true } = {}) {
   const headers = {};
   if (csrf) headers["X-Requested-With"] = "AtlasIQ";
   if (cookie) headers.Cookie = cookie;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(`${BASE}${path}`, {
+  const response = await fetch(`${base}${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -22,10 +24,25 @@ async function req(path, { method = "GET", cookie = "", body, csrf = true } = {}
   return { status: response.status, headers: response.headers, json, text };
 }
 
-async function waitReady() {
+const req = (path, options) => requestAt(BASE, path, options);
+const reqGemini = (path, options) => requestAt(GEMINI_BASE, path, options);
+async function multipart(path, cookie, fields, file) {
+  const form = new FormData();
+  form.append("file", new Blob([file.content], { type: file.mimeType }), file.filename);
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
+  const response = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "X-Requested-With": "AtlasIQ", Cookie: cookie },
+    body: form,
+  });
+  const json = await response.json();
+  return { status: response.status, json };
+}
+
+async function waitReady(base = BASE) {
   for (let attempt = 0; attempt < 40; attempt++) {
     try {
-      if ((await fetch(`${BASE}/health`)).ok) return;
+      if ((await fetch(`${base}/health`)).ok) return;
     } catch { /* The process may still be starting. */ }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
@@ -88,6 +105,11 @@ try {
       const response = await req("/api/auth/login", { method: "POST", body: { email, password } });
       assert.equal(response.status, 401);
     }
+    const invalidEmail = await req("/api/auth/register", {
+      method: "POST",
+      body: { name: "Invalid Email", email: "not-an-email", password: "WorkspaceSecure123!", workspace_name: "Invalid Workspace" },
+    });
+    assert.equal(invalidEmail.status, 400);
 
     const registration = await req("/api/auth/register", {
       method: "POST",
@@ -102,6 +124,8 @@ try {
     assert.equal(registration.status, 201);
     assert.equal(registration.json.user.role, "admin");
     assert.equal(registration.json.user.workspace.name, "Northstar Analytics");
+    assert.ok(registration.json.user.capabilities.includes("dataset:delete"));
+    assert.ok(registration.json.user.capabilities.includes("assistant:manage_knowledge"));
     adminCookie = cookieOf(registration);
     adminUserId = registration.json.user.id;
 
@@ -139,6 +163,34 @@ try {
     assert.equal(csv.status, 201);
     assert.equal(json.status, 201);
     ledgerDatasetId = csv.json.dataset.id;
+    const analystMonitor = await req(`/api/insights/role-view?dataset_id=${encodeURIComponent(ledgerDatasetId)}&view_as=analyst`, { cookie: adminCookie });
+    assert.equal(analystMonitor.status, 200);
+    assert.equal(analystMonitor.json.role, "analyst");
+    assert.equal(analystMonitor.json.cards[0].title, "Schema Quality Breakdown");
+
+    const multiline = await req("/api/datasets/upload", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { filename: "notes.csv", content: 'id,note\n1,"first line\r\nsecond line"\n' },
+    });
+    assert.equal(multiline.status, 201);
+    const multilineDetail = await req(`/api/datasets/${multiline.json.dataset.id}`, { cookie: adminCookie });
+    assert.equal(multilineDetail.json.sample_rows[0].note, "first line\r\nsecond line");
+
+    const invalidJsonl = await req("/api/datasets/upload", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { filename: "invalid.jsonl", content: '"not an object"' },
+    });
+    assert.equal(invalidJsonl.status, 400);
+    assert.equal(invalidJsonl.json.error.code, "INVALID_JSONL_SHAPE");
+    const invalidCsv = await req("/api/datasets/upload", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { filename: "invalid.csv", content: 'id,note\n1,"unclosed' },
+    });
+    assert.equal(invalidCsv.status, 400);
+    assert.equal(invalidCsv.json.error.code, "INVALID_CSV");
 
     const invitation = await req("/api/admin/invitations", {
       method: "POST",
@@ -159,6 +211,15 @@ try {
     assert.equal(insight.status, 200);
     assert.equal(insight.json.metric_name, "revenue");
     assert.ok(insight.json.charts.category_series.some((entry) => entry.label === "Services"));
+    const categoryAnswer = await req("/api/assistant/ask", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { question: "Which category is leading?", dataset_id: ledgerDatasetId },
+    });
+    assert.equal(categoryAnswer.status, 200);
+    assert.match(categoryAnswer.json.answer, /Leading category by revenue: Services \(\$250\)/);
+    const deniedMonitor = await req(`/api/insights/role-view?dataset_id=${encodeURIComponent(ledgerDatasetId)}&view_as=stakeholder`, { cookie: analystCookie });
+    assert.equal(deniedMonitor.status, 403);
 
     const joined = await req("/api/datasets/combine", {
       method: "POST",
@@ -182,6 +243,7 @@ try {
     });
     assert.equal(sql.status, 200);
     assert.equal(sql.json.result.query_hash.length, 64);
+    assert.equal((await req("/api/query/sql", { method: "POST", cookie: analystCookie, body: { sql: "SELECT category, COUNT(*) AS records FROM ledger" } })).status, 400);
     assert.equal((await req("/api/query/sql", { method: "POST", cookie: analystCookie, body: { sql: "DROP TABLE ledger" } })).status, 403);
     assert.equal((await req("/api/datasets/upload", { method: "POST", cookie: analystCookie, body: { filename: "bad.xlsm", content: "macro" } })).status, 400);
   });
@@ -213,6 +275,10 @@ try {
     assert.equal(stakeholder.json.user.role, "stakeholder");
     assert.equal(stakeholder.json.user.workspace_id, report.json.report.workspace_id);
     stakeholderCookie = cookieOf(stakeholder);
+    const stakeholderMonitor = await req(`/api/insights/role-view?dataset_id=${encodeURIComponent(ledgerDatasetId)}&view_as=stakeholder`, { cookie: adminCookie });
+    assert.equal(stakeholderMonitor.status, 200);
+    assert.equal(stakeholderMonitor.json.role, "stakeholder");
+    assert.equal(stakeholderMonitor.json.cards[0].title, "Published Data Health");
     assert.equal((await req("/api/auth/invitations/accept", { method: "POST", body: { token, name: "Second Use", password: "SecurePass123!" } })).status, 400);
 
     const reports = await req("/api/reports", { cookie: stakeholderCookie });
@@ -229,6 +295,131 @@ try {
     assert.equal(answer.status, 200);
     assert.match(answer.json.answer, /verified findings/i);
     assert.equal(answer.json.mode, "evidence-summary");
+  });
+
+  await test("Workspace knowledge RAG is scoped and falls back without provider keys", async () => {
+    const document = await req("/api/knowledge", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { title: "Revenue policy", source: "Quarterly policy", content: "Revenue recognition occurs after a completed service delivery and must be recorded in the month of delivery." },
+    });
+    assert.equal(document.status, 201);
+    assert.equal(document.json.document.mode, "keyword-retrieval");
+    const knowledge = await req("/api/knowledge", { cookie: stakeholderCookie });
+    assert.equal(knowledge.status, 200);
+    assert.equal(knowledge.json.documents.length, 1);
+    const answer = await req("/api/assistant/ask", {
+      method: "POST",
+      cookie: stakeholderCookie,
+      body: { question: "When is revenue recognition recorded?", dataset_id: ledgerDatasetId },
+    });
+    assert.equal(answer.status, 200);
+    assert.equal(answer.json.mode, "keyword-retrieval");
+    assert.match(answer.json.answer, /Relevant workspace knowledge/);
+    assert.match(answer.json.answer, /Revenue policy \(Quarterly policy\)/);
+    assert.match(answer.json.answer, /recorded in the month of delivery/);
+
+    const otherWorkspace = await req("/api/auth/register", {
+      method: "POST",
+      body: { name: "Other Owner", email: "other@northstar.test", password: "OtherWorkspace123!", workspace_name: "Other Workspace" },
+    });
+    assert.equal(otherWorkspace.status, 201);
+    const otherCookie = cookieOf(otherWorkspace);
+    assert.deepEqual((await req("/api/knowledge", { cookie: otherCookie })).json.documents, []);
+    assert.equal((await req(`/api/knowledge/${document.json.document.id}`, { method: "DELETE", cookie: otherCookie })).status, 404);
+
+    assert.equal((await req(`/api/knowledge/${document.json.document.id}`, { method: "DELETE", cookie: analystCookie })).status, 200);
+    assert.equal((await req(`/api/knowledge/${document.json.document.id}`, { method: "DELETE", cookie: adminCookie })).status, 404);
+  });
+
+  await test("Gemini retrieval, provider retry, and answer generation work", async () => {
+    const geminiProcess = spawn("node", ["--import", "./backend/tests/mockGemini.mjs", "backend/server.mjs"], {
+      env: {
+        ...process.env,
+        PORT: String(GEMINI_PORT),
+        HOST: "127.0.0.1",
+        SESSION_SECRET: "test-only-gemini-session-secret",
+        SUPABASE_URL: "",
+        SUPABASE_SERVICE_ROLE_KEY: "",
+        GEMINI_API_KEY: "test-only-gemini-key",
+      },
+      stdio: "pipe",
+    });
+
+    try {
+      await waitReady(GEMINI_BASE);
+      const registration = await reqGemini("/api/auth/register", {
+        method: "POST",
+        body: { name: "Gemini Tester", email: "gemini@test.local", password: "GeminiTest123!", workspace_name: "Gemini Test Workspace" },
+      });
+      assert.equal(registration.status, 201);
+      const cookie = cookieOf(registration);
+      const upload = await reqGemini("/api/datasets/upload", {
+        method: "POST",
+        cookie,
+        body: { filename: "ledger.csv", content: "revenue\n100\n200\n" },
+      });
+      assert.equal(upload.status, 201);
+
+      const document = await reqGemini("/api/knowledge", {
+        method: "POST",
+        cookie,
+        body: { title: "Revenue policy", source: "Policy handbook", content: "Record recognized revenue in the month the completed service is delivered to the customer." },
+      });
+      assert.equal(document.status, 201);
+      assert.equal(document.json.document.mode, "live-rag");
+
+      const answer = await reqGemini("/api/assistant/ask", {
+        method: "POST",
+        cookie,
+        body: { question: "When is recognized revenue recorded?" },
+      });
+      assert.equal(answer.status, 200);
+      assert.equal(answer.json.mode, "gemini-generate-content");
+      assert.match(answer.json.answer, /Revenue policy/);
+      assert.match(answer.json.answer, /month the completed service is delivered/);
+      assert.match(answer.json.answer, /generation attempt 2/);
+    } finally {
+      geminiProcess.kill("SIGTERM");
+    }
+  });
+
+  await test("Previews and imports multipart files with schema overrides, cleaning, and join suggestions", async () => {
+    const profileCsv = "user_id,amount,status\nu-10, 25 ,active\nu-10,25,active\nu-11,50,inactive\n";
+    const preview = await multipart("/api/datasets/upload?preview=1", analystCookie, {}, {
+      filename: "upload_profile.csv", mimeType: "text/csv", content: profileCsv,
+    });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.json.datasets[0].profile.row_count, 3);
+    assert.equal(preview.json.datasets[0].profile.columns.find((column) => column.name === "user_id").semantic_type, "identifier");
+    const imported = await multipart("/api/datasets/upload", analystCookie, {
+      type_overrides: JSON.stringify({ upload_profile: { status: "categorical" } }),
+    }, { filename: "upload_profile.csv", mimeType: "text/csv", content: profileCsv });
+    assert.equal(imported.status, 201);
+    const detail = await req(`/api/datasets/${imported.json.dataset.id}`, { cookie: analystCookie });
+    assert.equal(detail.json.dataset.profile.columns.find((column) => column.name === "status").type_override, true);
+    assert.equal(detail.json.dataset.profile.columns.find((column) => column.name === "status").semantic_type, "categorical");
+    const cleaned = await req(`/api/datasets/${imported.json.dataset.id}/clean`, { method: "POST", cookie: analystCookie });
+    assert.equal(cleaned.status, 200);
+    assert.equal(cleaned.json.removed_rows, 1);
+    assert.equal(cleaned.json.dataset.row_count, 2);
+    const cleanedDetail = await req(`/api/datasets/${imported.json.dataset.id}`, { cookie: analystCookie });
+    assert.equal(cleanedDetail.json.dataset.profile.columns.find((column) => column.name === "status").type_override, true);
+    assert.equal(cleanedDetail.json.dataset.profile.columns.find((column) => column.name === "status").semantic_type, "categorical");
+    const ledgerBeforeClean = await req(`/api/datasets/${ledgerDatasetId}`, { cookie: analystCookie });
+    assert.equal(ledgerBeforeClean.json.dataset.profile.archetype, "Relational Multi-Table");
+    await req(`/api/datasets/${ledgerDatasetId}/clean`, { method: "POST", cookie: analystCookie });
+    const ledgerAfterClean = await req(`/api/datasets/${ledgerDatasetId}`, { cookie: analystCookie });
+    assert.equal(ledgerAfterClean.json.dataset.profile.archetype, "Relational Multi-Table");
+
+    const badMime = await multipart("/api/datasets/upload", analystCookie, {}, {
+      filename: "wrong.csv", mimeType: "application/pdf", content: "id\n1\n",
+    });
+    assert.equal(badMime.status, 400);
+    assert.equal(badMime.json.error.code, "INVALID_MIME_TYPE");
+    const relations = await req("/api/datasets/relationships", { cookie: analystCookie });
+    assert.equal(relations.status, 200);
+    assert.ok(relations.json.relationships.some((relation) => relation.left_key === "id" && relation.right_key === "id"));
   });
 
   await test("Admins manage workspace roles and CSV exports neutralize formulas", async () => {
