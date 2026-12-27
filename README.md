@@ -1,5 +1,7 @@
 # AtlasIQ
 
+[![AtlasIQ CI](https://github.com/Tansiv/atlasiq/actions/workflows/ci.yml/badge.svg)](https://github.com/Tansiv/atlasiq/actions/workflows/ci.yml)
+
 AtlasIQ is a role-aware business intelligence workspace for turning business data into decisions people can verify. The interface is built with React, Vite, TypeScript, and Recharts; the Node.js API supplies authentication, deterministic analysis, report generation, and an optional grounded AI assistant.
 
 ## Run locally
@@ -22,6 +24,8 @@ npm run check
 ```
 
 ## Demo sign-ins
+
+These accounts are for local evaluation only. Change or disable demo credentials before deploying an instance for real users.
 
 | Role | Email | Password | Access |
 | --- | --- | --- | --- |

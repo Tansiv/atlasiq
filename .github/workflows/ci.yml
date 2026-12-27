@@ -13,7 +13,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Syntax check
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Syntax and type checks
         run: npm run check
-      - name: Run E2E security & RBAC test suite
+      - name: Build and run E2E security tests
         run: npm test
