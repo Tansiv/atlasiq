@@ -105,8 +105,15 @@ await assert.rejects(
   (error) => error.code === "INVALID_MIME_TYPE",
 );
 await assert.rejects(
-  parseUpload({ filename: "large.csv", bytes: utf8(`id\n${"1\n".repeat(25_001)}`) }),
+  parseUpload({ filename: "large.csv", bytes: utf8(`id\n${"1\n".repeat(300_001)}`) }),
   (error) => error.code === "ROW_LIMIT_EXCEEDED",
+);
+await assert.rejects(
+  parseUpload({
+    filename: "wide.csv",
+    bytes: utf8(`${Array.from({ length: 1001 }, (_, index) => `column_${index}`).join(",")}\n${Array(1001).fill("value").join(",")}\n`),
+  }),
+  (error) => error.code === "INVALID_DATASET_COLUMNS",
 );
 
 const boundary = "atlas-size-limit";

@@ -70,7 +70,7 @@ Open `http://127.0.0.1:3000`. For frontend hot reload, run `npm run api:dev` and
 
 The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. The check command validates Node syntax and performs the strict frontend TypeScript check.
 
-Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file/request remains capped at 12 MiB, datasets at 25,000 rows and 500 columns, and ZIP extraction has expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
+Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file/request remains capped at 12 MiB, datasets at 300,000 rows and 1,000 columns, and ZIP extraction has expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
 
 ## Environment configuration
 
