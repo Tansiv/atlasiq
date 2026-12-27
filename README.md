@@ -23,17 +23,9 @@ npm test
 npm run check
 ```
 
-## Demo sign-ins
+## Accounts and workspace roles
 
-These accounts are for local evaluation only. Change or disable demo credentials before deploying an instance for real users.
-
-| Role | Email | Password | Access |
-| --- | --- | --- | --- |
-| Admin | `admin@atlasiq.local` | `Admin!Atlas2026` | Workspace roles, all datasets, analysis, reports, and audit |
-| Analyst | `analyst@atlasiq.local` | `Analyst!Atlas2026` | Data catalog, uploads, joins, read-only SQL, reports, and AI |
-| Stakeholder | `stakeholder@atlasiq.local` | `View!Atlas2026` | Dashboard, published reports, and report-grounded questions |
-
-Creating an account provisions a new business workspace and makes its owner the initial Admin. New users cannot choose or change their own role. Admins can update member roles from Team & access; an Admin cannot demote their own account.
+Create an account with your email, name, password, and workspace name to create a private workspace. The account owner becomes its initial Admin; new users cannot choose their own role. Admins can invite Analysts and Stakeholders or update member roles from Team & access. An Admin cannot demote their own account. New installations contain no pre-created accounts or sample datasets.
 
 ## Visual system
 
@@ -52,7 +44,7 @@ Creating an account provisions a new business workspace and makes its owner the 
 
 ## Supabase and Gemini setup
 
-The API can persist workspace users, dataset contents, reports, invitations, and audit events in Supabase. It uses the Supabase service role key only on the Node server. Without Supabase settings it keeps the demo state in memory. The browser never receives database or Gemini credentials.
+The API can persist workspace users, dataset contents, reports, invitations, and audit events in Supabase. It uses the Supabase service role key only on the Node server. Without Supabase settings it keeps state in memory, and starts empty. The browser never receives database or Gemini credentials.
 
 1. Create a Supabase project in the [Supabase dashboard](https://supabase.com/dashboard) and wait for it to finish provisioning.
 2. Open **SQL Editor**, create a query, paste the contents of `supabase/migrations/20261226000000_app_state_store.sql`, and run it. This creates the private server persistence table. The existing `20261225000000_workspace_security.sql` is a separate Supabase Auth schema foundation; the current Node API does not use Supabase Auth, so it is not needed for this integration.
@@ -69,12 +61,12 @@ The API can persist workspace users, dataset contents, reports, invitations, and
    ```
 
    `.env` is ignored by Git. Keep the keys there or in your hosting provider’s server environment. Do not use `VITE_` prefixes for these secrets.
-6. Restart the API with `npm start` (or `npm run api:dev`). On startup, the API checks Supabase and loads the saved state. A new project is initialized with the demo workspace and sample data. Check `http://127.0.0.1:3000/health`; it reports `database: "supabase"` and `ai_provider: "gemini"` when configured.
-7. Open the app and sign in. New workspace and data changes are saved to Supabase. Ask a question in the AI analyst view to verify Gemini.
+6. Restart the API with `npm start` (or `npm run api:dev`). On startup, the API checks Supabase and loads the saved state. A new project starts empty; create an account to provision its first workspace, then upload your own data. The API removes legacy seeded accounts and sample fixtures while preserving other workspaces. Check `http://127.0.0.1:3000/health`; it reports `database: "supabase"` and `ai_provider: "gemini"` when configured.
+7. Create your account and sign in. New workspace and data changes are saved to Supabase. Ask a question in the AI analyst view to verify Gemini.
 
 Gemini uses the `generateContent` REST endpoint with a bounded response and timeout. The assistant sends verified aggregates, report excerpts, and the user’s question to Google; it does not send raw dataset rows. Without `GEMINI_API_KEY`, the assistant keeps its evidence-only answers.
 
-The current persistence adapter stores one JSON snapshot in a locked-down `app_state` row, matching the existing single-process demo API architecture. It is suitable for local setup and a single API instance, not concurrent multi-instance production traffic. The app’s custom Node authentication remains in place; the separate workspace security migration is not wired into that auth flow.
+The current persistence adapter stores one JSON snapshot in a locked-down `app_state` row, matching the existing single-process API architecture. It is suitable for local setup and a single API instance, not concurrent multi-instance production traffic. The app’s custom Node authentication remains in place; the separate workspace security migration is not wired into that auth flow.
 
 ## Production and deployment notes
 
@@ -97,7 +89,6 @@ backend/
   lib/insights.mjs         Deterministic role-aware insights and reports
   lib/security.mjs         Password hashing, session signing, CSRF, exports
   lib/sqlEngine.mjs        Restricted read-only SQL execution
-  data/                    Synthetic demonstration data
 supabase/migrations/       Tenant schema and row-level security policies
 deploy/                    Production Docker and Nginx templates
 ```

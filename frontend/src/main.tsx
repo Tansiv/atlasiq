@@ -35,7 +35,6 @@ type Dataset = {
   column_count: number;
   quality_score: { overall: number; completeness: number; validity: number; uniqueness: number };
   created_at: string;
-  protected: boolean;
 };
 type Finding = { title: string; metric: string; detail: string; action: string; confidence: string };
 type Insight = {
@@ -64,6 +63,18 @@ type TeamMember = Pick<User, "id" | "name" | "email" | "role">;
 type AuditEvent = { id: string; ts: string; actor_email: string; actor_role: string; action: string; entity_id: string; status: string };
 type ChatMessage = { role: "user" | "assistant"; text: string; mode?: string; evidence?: string };
 
+class ApiResponseError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiResponseError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
     credentials: "same-origin",
@@ -76,7 +87,7 @@ async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error?.message ?? `Request failed (${response.status})`);
+    throw new ApiResponseError(body?.error?.message ?? `Request failed (${response.status})`, response.status, body?.error?.code);
   }
   if (response.headers.get("content-type")?.includes("application/json")) return response.json() as Promise<T>;
   return response.text() as Promise<T>;
@@ -112,7 +123,6 @@ const roleDescription: Record<Role, string> = {
   analyst: "Explore trusted metrics, validate trends, and turn findings into a story.",
   stakeholder: "The latest verified analysis, written for confident decisions.",
 };
-const sqlStarter = "SELECT category, COUNT(*) AS orders, SUM(revenue) AS revenue FROM orders WHERE status = 'completed' GROUP BY category ORDER BY revenue DESC LIMIT 10";
 const fmt = new Intl.NumberFormat("en-US");
 const money = (value: string | number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(Number(value) || 0);
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
@@ -219,13 +229,13 @@ function AuthScreen({ onLogin, signedOut }: { onLogin: (user: User, isNew: boole
     </section>
     <aside className="auth-showcase" aria-label="AtlasIQ product features">
       <div className="showcase-aurora" aria-hidden="true" />
-      <div className="showcase-top"><span className="showcase-brand"><span className="showcase-mark"><Activity size={17} /></span> BUILT FOR BETTER DECISIONS</span><span className="showcase-live"><i /> LIVE WORKSPACE</span></div>
+      <div className="showcase-top"><span className="showcase-brand"><span className="showcase-mark"><Activity size={17} /></span> BUILT FOR BETTER DECISIONS</span><span className="showcase-live"><i /> YOUR WORKSPACE</span></div>
       <div className="showcase-content" aria-live="polite" aria-atomic="true">
         <div className="showcase-visual" key={`visual-${slide}`}>
           <div className="visual-window"><div className="visual-window-top"><span><i /><i /><i /></span><small>workspace overview</small><span className="visual-window-action"><ArrowUpRight size={14} /></span></div>
-            {slide === 0 ? <div className="visual-dashboard"><div className="visual-metric"><small>TRACKED REVENUE</small><b>$284,650</b><span><i /> 12.8% this quarter</span></div><div className="visual-mini-bars" aria-label="Illustrative revenue trend chart">{[34, 48, 40, 63, 54, 74, 65, 88, 72, 96, 81, 100].map((height, index) => <i key={index} style={{ "--bar-height": `${height}%`, "--bar-delay": `${index * 45}ms` } as React.CSSProperties} />)}</div><div className="visual-chart-footer"><span>Jan</span><span>Mar</span><span>May</span><span>Jul</span><span>Sep</span><span>Nov</span></div><div className="visual-source"><span className="source-glyph"><Database size={14} /></span><span><b>orders.csv</b><small>1,248 verified records</small></span><span className="source-check"><Check size={13} /></span></div></div> : slide === 1 ? <div className="visual-quality"><div className="quality-ring"><div><strong>96</strong><small>HEALTH</small></div></div><div className="quality-lines"><span><i /> Completeness <b>98%</b></span><span><i /> Validity <b>95%</b></span><span><i /> Uniqueness <b>94%</b></span></div><div className="quality-caption"><ShieldCheck size={15} /> Quality checks verified</div></div> : <div className="visual-report"><div className="report-preview-icon"><FileBarChart2 size={21} /></div><span className="report-preview-label">WEEKLY PERFORMANCE</span><b>Revenue is trending up across three categories.</b><p>Verified summary · Evidence EVD-2048</p><div className="report-preview-divider" /><div className="report-preview-people"><i>MP</i><i>AR</i><i>JR</i><span>Shared with your workspace</span></div></div>}
+            {slide === 0 ? <div className="visual-dashboard"><span className="visual-empty-icon"><Database size={23} /></span><b>Your data, your insights</b><span>Add a dataset to get started.</span></div> : slide === 1 ? <div className="visual-quality"><div className="quality-ring"><div><ShieldCheck size={21} /><small>YOUR DATA</small></div></div><div className="quality-lines"><span><i /> Completeness <b>Checked on upload</b></span><span><i /> Validity <b>Checked on upload</b></span><span><i /> Uniqueness <b>Checked on upload</b></span></div><div className="quality-caption"><ShieldCheck size={15} /> Checks run on your workspace data</div></div> : <div className="visual-report"><div className="report-preview-icon"><FileBarChart2 size={21} /></div><span className="report-preview-label">YOUR WORKSPACE</span><b>Reports built from verified analysis</b><p>Publish findings after analyzing your own data.</p><div className="report-preview-divider" /></div>}
           </div>
-          <span className="floating-chip chip-evidence"><ShieldCheck size={14} /> Verified insight</span>
+          <span className="floating-chip chip-evidence"><ShieldCheck size={14} /> Evidence linked</span>
           <span className="floating-chip chip-growth"><span className="chip-spark">↗</span> Clearer decisions</span>
         </div>
         <div className="showcase-copy" key={`copy-${slide}`}><p>{activeFeature.eyebrow}</p><h2>{activeFeature.title}</h2><span>{activeFeature.body}</span></div>
@@ -267,6 +277,12 @@ function Overview({ user, insight, reports, datasets, onSelectDataset, onGo, onG
         {can(user, "report:generate") && <button className="button button-dark" onClick={onGenerate} disabled={busy}><FilePlus2 size={16} />{busy ? "Preparing…" : "New report"}</button>}
       </div>
     </div>
+    {!insight ? <section className="surface-card empty-state dashboard-empty">
+      <Database size={27} />
+      <b>No data in this workspace yet</b>
+      <span>{can(user, "dataset:upload") ? "Add your own CSV or JSON data to begin exploring." : "Ask a workspace Admin or Analyst to add data or publish an analysis."}</span>
+      {can(user, "dataset:upload") && <button className="button button-dark" onClick={() => onGo("catalog")}><Upload size={15} /> Add your first dataset</button>}
+    </section> : <>
     <section className="metric-grid">
       <MetricCard label={user.role === "stakeholder" ? "Data health" : `Tracked ${metricLabel}`} value={user.role === "stakeholder" ? `${insight?.quality_score.overall ?? 0}%` : formatMetric(totalAmount)} note={user.role === "stakeholder" ? "Quality checks passed" : `Verified from ${insight?.dataset_name ?? "workspace data"}`} icon={Gauge} tone="mint" />
       <MetricCard label="Records analyzed" value={fmt.format(insight?.dataset_row_count ?? 0)} note="Across the selected data source" icon={Database} tone="blue" />
@@ -314,6 +330,7 @@ function Overview({ user, insight, reports, datasets, onSelectDataset, onGo, onG
       </article>
     </section>
     {firstMetric && <div className="evidence-strip"><ShieldCheck size={15} /><span>Every number is computed from your workspace data.</span><span className="evidence-id">EVIDENCE ID · {insight?.evidence_id}</span></div>}
+    </>}
   </div>;
 }
 
@@ -335,22 +352,22 @@ function Catalog({ datasets, user, onUpload, onInspect, onCombine, busy }: {
   </div>;
 }
 
-function ReportsView({ reports, user, onGenerate, busy, onDownload }: { reports: Report[]; user: User; onGenerate: () => void; busy: boolean; onDownload: (report: Report) => void }) {
+function ReportsView({ reports, user, hasDatasets, onGenerate, busy, onDownload }: { reports: Report[]; user: User; hasDatasets: boolean; onGenerate: () => void; busy: boolean; onDownload: (report: Report) => void }) {
   return <div className="page-enter">
-    <div className="page-title-row"><div><p className="overline">DECISIONS, DOCUMENTED</p><h1>{user.role === "stakeholder" ? "Shared reports" : "Reports"}</h1><p className="page-lede">Verified findings your whole team can come back to.</p></div>{can(user, "report:generate") && <button className="button button-dark" onClick={onGenerate} disabled={busy}><FilePlus2 size={16} />{busy ? "Preparing…" : "Generate report"}</button>}</div>
+    <div className="page-title-row"><div><p className="overline">DECISIONS, DOCUMENTED</p><h1>{user.role === "stakeholder" ? "Shared reports" : "Reports"}</h1><p className="page-lede">Verified findings your whole team can come back to.</p></div>{can(user, "report:generate") && <button className="button button-dark" onClick={onGenerate} disabled={busy || !hasDatasets}><FilePlus2 size={16} />{busy ? "Preparing…" : "Generate report"}</button>}</div>
     <div className="report-library"><div className="library-intro"><span className="library-mark"><FileBarChart2 size={21} /></span><div><b>{reports.length} published {reports.length === 1 ? "report" : "reports"}</b><span>Evidence IDs let you trace findings back to the exact analysis.</span></div></div>
-      {reports.length ? reports.map((report) => <article className="report-card" key={report.id}><div className="report-card-top"><span className="report-cover"><FileBarChart2 size={22} /></span><span className="role-chip">{roleLabels[report.author_role]}</span></div><h2>{report.title}</h2><p className="report-meta">Prepared by {report.author_email} · {new Date(report.created_at).toLocaleDateString()}</p><div className="report-context"><span>{report.dataset_name}</span><span>Evidence {report.evidence_id}</span></div><div className="report-actions"><button className="button button-light" onClick={() => onDownload(report)}><Download size={15} /> Download brief</button><button className="icon-quiet" onClick={() => onDownload(report)} aria-label="Download report"><ArrowDownToLine size={17} /></button></div></article>) : <div className="empty-state"><FileBarChart2 size={25} /><b>Nothing published yet</b><span>{can(user, "report:generate") ? "Generate a brief to make your first verified report." : "Your team has not shared a report yet."}</span></div>}
+      {reports.length ? reports.map((report) => <article className="report-card" key={report.id}><div className="report-card-top"><span className="report-cover"><FileBarChart2 size={22} /></span><span className="role-chip">{roleLabels[report.author_role]}</span></div><h2>{report.title}</h2><p className="report-meta">Prepared by {report.author_email} · {new Date(report.created_at).toLocaleDateString()}</p><div className="report-context"><span>{report.dataset_name}</span><span>Evidence {report.evidence_id}</span></div><div className="report-actions"><button className="button button-light" onClick={() => onDownload(report)}><Download size={15} /> Download brief</button><button className="icon-quiet" onClick={() => onDownload(report)} aria-label="Download report"><ArrowDownToLine size={17} /></button></div></article>) : <div className="empty-state"><FileBarChart2 size={25} /><b>Nothing published yet</b><span>{can(user, "report:generate") ? hasDatasets ? "Generate a brief to make your first verified report." : "Add a dataset before generating a report." : "Your team has not shared a report yet."}</span></div>}
     </div>
   </div>;
 }
 
-function Assistant({ messages, onAsk, busy }: { messages: ChatMessage[]; onAsk: (question: string) => void; busy: boolean }) {
+function Assistant({ messages, onAsk, busy, hasData, canUpload, onOpenCatalog }: { messages: ChatMessage[]; onAsk: (question: string) => void; busy: boolean; hasData: boolean; canUpload: boolean; onOpenCatalog: () => void }) {
   const [question, setQuestion] = useState("");
   const suggestions = ["What stands out in the latest results?", "Which category is leading?", "How healthy is this data?"];
   const send = (event: FormEvent) => { event.preventDefault(); if (!question.trim() || busy) return; onAsk(question.trim()); setQuestion(""); };
   return <div className="page-enter assistant-page">
     <div className="page-title-row"><div><p className="overline">YOUR EVIDENCE, IN CONTEXT</p><h1>Ask AtlasIQ</h1><p className="page-lede">A thoughtful answer to the question behind the numbers.</p></div><span className="ai-ready"><span /> {busy ? "Thinking" : "Grounded in verified reports"}</span></div>
-    <div className="assistant-layout">
+    {hasData ? <div className="assistant-layout">
       <section className="surface-card conversation">
         <div className="conversation-header"><span className="ai-avatar"><Sparkles size={17} /></span><div><b>AtlasIQ analyst</b><small>Answers cite the verified evidence they use</small></div><span className="online-indicator"><i /> Ready</span></div>
         <div className="message-list" aria-live="polite">
@@ -369,16 +386,16 @@ function Assistant({ messages, onAsk, busy }: { messages: ChatMessage[]; onAsk: 
         <div className="surface-card assistant-note"><span className="note-sparkle"><Sparkles size={16} /></span><p className="overline">HOW ATLASIQ THINKS</p><h3>Evidence first.<br />Words second.</h3><p>Core metrics are calculated by the analytics engine. The assistant explains those verified summaries — it does not invent the math.</p><div className="note-divider" /><div className="note-step"><span>01</span><p><b>Numbers are computed</b><small>From the selected workspace data</small></p><Check size={15} /></div><div className="note-step"><span>02</span><p><b>Context is added</b><small>Using published reports and evidence IDs</small></p><Check size={15} /></div></div>
         <div className="assistant-privacy"><ShieldCheck size={17} /><span><b>Your workspace stays yours</b><small>Access follows your assigned role. Each question is recorded in the audit trail.</small></span></div>
       </aside>
-    </div>
+    </div> : <section className="surface-card empty-state dashboard-empty"><Database size={27} /><b>No workspace data to analyze yet</b><span>{canUpload ? "Add a dataset before asking AtlasIQ to analyze your data." : "Ask a workspace Admin or Analyst to add data before asking AtlasIQ to analyze it."}</span>{canUpload && <button className="button button-dark" onClick={onOpenCatalog}>Open data catalog</button>}</section>}
   </div>;
 }
 
 function QueryStudio({ datasets, result, onRun, onExport, busy }: { datasets: Dataset[]; result: QueryResult | null; onRun: (query: string) => void; onExport: () => void; busy: boolean }) {
-  const [query, setQuery] = useState(sqlStarter);
+  const [query, setQuery] = useState("");
   return <div className="page-enter">
     <div className="page-title-row"><div><p className="overline">ASK THE DATA DIRECTLY</p><h1>Query studio</h1><p className="page-lede">Read-only SQL for repeatable, verifiable analysis.</p></div><span className="query-safety"><LockKeyhole size={14} /> Read only · SELECT</span></div>
     <div className="query-layout"><aside className="surface-card schema-panel"><div className="schema-title"><Database size={16} /><b>Available sources</b></div>{datasets.map((dataset) => <div className="schema-dataset" key={dataset.id}><b><Table2 size={14} />{dataset.table_name}</b><small>{dataset.columns.join(" · ")}</small></div>)}<div className="query-tip"><CircleHelp size={15} /><span>Queries are parsed and limited to safe, read-only operations.</span></div></aside>
-      <div className="query-main"><section className="surface-card editor-card"><div className="editor-top"><span><span className="editor-live" /> SQL editor</span><span>Ctrl + Enter to run</span></div><textarea spellCheck={false} aria-label="SQL query" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") onRun(query); }} /><div className="editor-actions"><span>{query.length} characters</span><button className="button button-dark" onClick={() => onRun(query)} disabled={busy}>{busy ? <span className="spinner" /> : <Activity size={15} />}{busy ? "Running…" : "Run query"}</button></div></section>
+      <div className="query-main"><section className="surface-card editor-card"><div className="editor-top"><span><span className="editor-live" /> SQL editor</span><span>Ctrl + Enter to run</span></div><textarea spellCheck={false} aria-label="SQL query" placeholder={datasets.length ? "Write a SELECT query using one of the available sources." : "Upload a dataset to query its table."} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") onRun(query); }} /><div className="editor-actions"><span>{query.length} characters</span><button className="button button-dark" onClick={() => onRun(query)} disabled={busy || !datasets.length || !query.trim()}>{busy ? <span className="spinner" /> : <Activity size={15} />}{busy ? "Running…" : "Run query"}</button></div></section>
         {result && <section className="surface-card results-card"><div className="results-heading"><div><p className="overline">QUERY RESULTS</p><h2>{fmt.format(result.row_count)} rows <span>· {result.elapsed_ms} ms</span></h2></div><button className="button button-light" onClick={onExport}><Download size={15} /> Export CSV</button></div><div className="table-scroll"><table><thead><tr>{result.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody></table></div><div className="query-hash">Verified query · SHA-256 {result.query_hash}</div></section>}
       </div>
     </div>
@@ -474,7 +491,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       if (can(user, "dataset:read")) {
         tasks.push(api<{ datasets: Dataset[] }>("/api/datasets").then(({ datasets: items }) => {
           setDatasets(items);
-          const next = datasetId && items.some((item) => item.id === datasetId) ? datasetId : items.find((item) => item.name === "orders.csv")?.id ?? items[0]?.id ?? "";
+          const next = datasetId && items.some((item) => item.id === datasetId) ? datasetId : items[0]?.id ?? "";
           setActiveDatasetId(next);
         }));
       }
@@ -482,9 +499,18 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       if (can(user, "audit:read")) tasks.push(api<{ events: AuditEvent[] }>("/api/audit").then(({ events: items }) => setEvents(items)));
       await Promise.all(tasks);
       const insightUrl = datasetId && can(user, "dataset:read") ? `/api/insights/role-view?dataset_id=${encodeURIComponent(datasetId)}` : "/api/insights/role-view";
-      const result = await api<Insight>(insightUrl);
-      setInsight(result);
-      if (can(user, "dataset:read") && !datasetId) setActiveDatasetId(result.dataset_id);
+      try {
+        const result = await api<Insight>(insightUrl);
+        setInsight(result);
+        if (can(user, "dataset:read") && !datasetId) setActiveDatasetId(result.dataset_id);
+      } catch (reason) {
+        if (reason instanceof ApiResponseError && reason.status === 404 && reason.code === "DATASET_NOT_FOUND") {
+          setInsight(null);
+          setActiveDatasetId("");
+        } else {
+          throw reason;
+        }
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to load workspace data.");
     } finally {
@@ -590,8 +616,8 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       if (datasets.length < 2) { setError("Add at least two datasets before combining them."); return; }
       setLeftId(datasets[0].id); setRightId(datasets[1].id); setCombineOpen(true);
     }} busy={actionBusy} />;
-    if (view === "reports") return <ReportsView reports={reports} user={user} onGenerate={generateReport} busy={actionBusy} onDownload={downloadReport} />;
-    if (view === "assistant") return <Assistant messages={messages} onAsk={ask} busy={actionBusy} />;
+    if (view === "reports") return <ReportsView reports={reports} user={user} hasDatasets={datasets.length > 0} onGenerate={generateReport} busy={actionBusy} onDownload={downloadReport} />;
+    if (view === "assistant") return <Assistant messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} onOpenCatalog={() => setView("catalog")} />;
     if (view === "sql" && can(user, "sql:execute")) return <QueryStudio datasets={datasets} result={queryResult} onRun={runQuery} onExport={exportQuery} busy={actionBusy} />;
     if (view === "team" && can(user, "users:manage")) return <Team members={members} user={user} onRoleChange={updateRole} busy={busyMember} onNotify={notify} />;
     if (view === "audit" && can(user, "audit:read")) return <Audit events={events} />;

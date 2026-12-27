@@ -25,7 +25,12 @@ import { loadState, saveState } from "./lib/supabaseStore.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_SOURCE_DIR = path.resolve(__dirname, "../frontend");
 const FRONTEND_BUILD_DIR = path.resolve(FRONTEND_SOURCE_DIR, "dist");
-const DATA_DIR = path.join(__dirname, "data");
+const DEMO_USER_EMAILS = new Set([
+  "admin@atlasiq.local",
+  "analyst@atlasiq.local",
+  "stakeholder@atlasiq.local",
+]);
+const LEGACY_DEMO_WORKSPACE_ID = "org_demo";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -127,12 +132,11 @@ function summarizeDataset(d) {
     quality_score: d.profile.quality_score,
     owner: d.owner,
     parent_ids: d.parent_ids,
-    protected: d.protected,
     created_at: d.created_at,
   };
 }
 
-function registerDataset({ name, tableName, format, rawBytes, columns, rows, owner, workspaceId = "org_demo", parentIds = [], isProtected = false }) {
+function registerDataset({ name, tableName, format, rawBytes, columns, rows, owner, workspaceId, parentIds = [] }) {
   const id = `ds_${crypto.randomUUID().slice(0, 10)}`;
   const record = {
     id,
@@ -147,7 +151,6 @@ function registerDataset({ name, tableName, format, rawBytes, columns, rows, own
     owner,
     workspace_id: workspaceId,
     parent_ids: parentIds,
-    protected: isProtected,
     created_at: new Date().toISOString(),
   };
   datasets.set(id, record);
@@ -155,42 +158,53 @@ function registerDataset({ name, tableName, format, rawBytes, columns, rows, own
   return record;
 }
 
-function seedState() {
-  workspaces.set("org_demo", { id: "org_demo", name: "AtlasIQ Demo Workspace", created_at: "2026-12-25T00:00:00Z" });
-  const seedAccounts = [
-    { id: "u_admin", email: "admin@atlasiq.local", name: "Maya Patel", role: "admin", pass: "Admin!Atlas2026" },
-    { id: "u_analyst", email: "analyst@atlasiq.local", name: "Alex Rivera", role: "analyst", pass: "Analyst!Atlas2026" },
-    { id: "u_stakeholder", email: "stakeholder@atlasiq.local", name: "Jordan Reed", role: "stakeholder", pass: "View!Atlas2026" },
-  ];
-  for (const a of seedAccounts) {
-    users.set(a.email, {
-      id: a.id,
-      email: a.email,
-      name: a.name,
-      role: a.role,
-      workspace_id: "org_demo",
-      password_hash: hashPassword(a.pass),
-      created_at: "2026-12-25T00:00:00Z",
-    });
-  }
+function removeLegacyDemoState() {
+  const demoWorkspaceIds = new Set([LEGACY_DEMO_WORKSPACE_ID]);
+  let changed = false;
 
-  if (fs.existsSync(DATA_DIR)) {
-    for (const file of fs.readdirSync(DATA_DIR).filter((f) => f.endsWith(".csv")).sort()) {
-      const text = fs.readFileSync(path.join(DATA_DIR, file), "utf8");
-      const { columns, rows } = parseCsv(text);
-      registerDataset({
-        name: file,
-        tableName: file.replace(/\.csv$/i, ""),
-        format: "csv",
-        rawBytes: Buffer.byteLength(text, "utf8"),
-        columns,
-        rows,
-        owner: "system@atlasiq.local",
-        workspaceId: "org_demo",
-        isProtected: true,
-      });
+  for (const [email, user] of users) {
+    if (demoWorkspaceIds.has(user.workspace_id) || DEMO_USER_EMAILS.has(email.toLowerCase())) {
+      users.delete(email);
+      changed = true;
     }
   }
+  for (const [id, dataset] of datasets) {
+    if (
+      demoWorkspaceIds.has(dataset.workspace_id)
+      || dataset.protected === true
+      || dataset.owner === "system@atlasiq.local"
+    ) {
+      datasets.delete(id);
+      changed = true;
+    } else if (Object.hasOwn(dataset, "protected")) {
+      delete dataset.protected;
+      changed = true;
+    }
+  }
+  for (const workspaceId of demoWorkspaceIds) {
+    if (workspaces.delete(workspaceId)) changed = true;
+  }
+
+  const retainedReports = reports.filter((report) => !demoWorkspaceIds.has(report.workspace_id));
+  if (retainedReports.length !== reports.length) {
+    reports.splice(0, reports.length, ...retainedReports);
+    changed = true;
+  }
+  const retainedAuditEvents = auditEvents.filter((event) =>
+    !demoWorkspaceIds.has(event.workspace_id) && !DEMO_USER_EMAILS.has(String(event.actor_email).toLowerCase())
+  );
+  if (retainedAuditEvents.length !== auditEvents.length) {
+    auditEvents.splice(0, auditEvents.length, ...retainedAuditEvents);
+    changed = true;
+  }
+  for (const [token, invite] of pendingInvites) {
+    if (demoWorkspaceIds.has(invite.workspace_id) || DEMO_USER_EMAILS.has(invite.email.toLowerCase())) {
+      pendingInvites.delete(token);
+      changed = true;
+    }
+  }
+
+  if (changed) stateDirty = true;
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -261,13 +275,11 @@ function setSessionCookie(user, remember = false) {
 
 const storedState = CONFIG.SUPABASE_URL ? await loadState() : null;
 if (storedState) restoreState(storedState);
-else {
-  seedState();
-  if (CONFIG.SUPABASE_URL) {
-    stateDirty = true;
-    await persistState();
-    if (stateDirty) throw new Error("Supabase is configured but the initial database state could not be saved.");
-  }
+removeLegacyDemoState();
+if (CONFIG.SUPABASE_URL && (!storedState || stateDirty)) {
+  stateDirty = true;
+  await persistState();
+  if (stateDirty) throw new Error("Supabase is configured but the initial database state could not be saved.");
 }
 
 const server = http.createServer(async (req, res) => {
@@ -352,19 +364,6 @@ const server = http.createServer(async (req, res) => {
         created_at: new Date().toISOString(),
       };
       users.set(email, newUser);
-      for (const fixture of workspaceDatasets("org_demo")) {
-        registerDataset({
-          name: fixture.name,
-          tableName: fixture.table_name,
-          format: fixture.format,
-          rawBytes: fixture.bytes,
-          columns: fixture.columns,
-          rows: fixture.rows,
-          owner: "system@atlasiq.local",
-          workspaceId,
-          isProtected: true,
-        });
-      }
       addAudit(newUser, "auth.register", "user", newUser.id);
       sendJson(res, 201, { user: publicUser(newUser) }, { "Set-Cookie": setSessionCookie(newUser) });
       return;
@@ -464,7 +463,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return;
       const dsId = urlObj.searchParams.get("dataset_id") ?? "";
       const availableDatasets = workspaceDatasets(user.workspace_id);
-      const ds = availableDatasets.find((dataset) => dataset.id === dsId) ?? availableDatasets.find((dataset) => dataset.name === "orders.csv") ?? availableDatasets[0];
+      const ds = availableDatasets.find((dataset) => dataset.id === dsId) ?? availableDatasets[0];
       if (!ds) {
         sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "No dataset available." } });
         return;
@@ -590,10 +589,6 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "Dataset not found." } });
           return;
         }
-        if (scopedDs.protected) {
-          sendJson(res, 409, { error: { code: "PROTECTED_FIXTURE", message: "Core demo fixtures cannot be deleted." } });
-          return;
-        }
         datasets.delete(scopedDs.id);
         addAudit(user, "dataset.deleted", "dataset", scopedDs.id);
         sendJson(res, 200, { deleted: scopedDs.id });
@@ -625,7 +620,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return;
       const body = await readJsonBody(req);
       const availableDatasets = workspaceDatasets(user.workspace_id);
-      const ds = availableDatasets.find((dataset) => dataset.id === String(body.dataset_id ?? "")) ?? availableDatasets.find((dataset) => dataset.name === "orders.csv");
+      const ds = availableDatasets.find((dataset) => dataset.id === String(body.dataset_id ?? "")) ?? availableDatasets[0];
       if (!ds) {
         sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "Dataset not found." } });
         return;
@@ -669,7 +664,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const availableDatasets = workspaceDatasets(user.workspace_id);
-      const dataset = availableDatasets.find((entry) => entry.id === String(body.dataset_id ?? "")) ?? availableDatasets.find((entry) => entry.name === "orders.csv");
+      const dataset = availableDatasets.find((entry) => entry.id === String(body.dataset_id ?? "")) ?? availableDatasets[0];
       if (!dataset) {
         sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "No report data is available in this workspace." } });
         return;

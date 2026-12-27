@@ -70,7 +70,7 @@ export function generateRoleInsights({ role, dataset, allDatasets, users, auditE
         confidence: "observed_fact",
         metric: `${(totalBytes / 1024).toFixed(1)} KB`,
         detail: `${allDatasets.length} immutable dataset(s) indexing ${totalRows.toLocaleString()} total row(s).`,
-        action: "All core benchmark fixtures are delete-protected.",
+        action: "Upload additional sources to expand your analysis.",
       },
       {
         title: "Cross-Dataset Duplicate Hygiene",
@@ -105,7 +105,7 @@ export function generateRoleInsights({ role, dataset, allDatasets, users, auditE
         confidence: "observed_fact",
         metric: `${dataset.column_count} cols`,
         detail: `Candidate identifier keys: ${prof.columns.filter((c) => c.name.toLowerCase().includes("id")).map((c) => c.name).join(", ") || "none detected"}.`,
-        action: "Use Combine / Join Datasets to enrich records with customers or products.",
+        action: "Use Combine / Join Datasets to enrich records with another workspace source.",
       }
     );
   } else {

@@ -33,10 +33,24 @@ async function waitReady() {
 }
 
 const processHandle = spawn("node", ["backend/server.mjs"], {
-  env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1" },
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    HOST: "127.0.0.1",
+    SESSION_SECRET: "test-only-session-secret-not-for-use",
+    SUPABASE_URL: "",
+    SUPABASE_SERVICE_ROLE_KEY: "",
+    GEMINI_API_KEY: "",
+  },
   stdio: "pipe",
 });
 let passed = 0;
+let adminCookie = "";
+let adminUserId = "";
+let analystCookie = "";
+let analystUserId = "";
+let stakeholderCookie = "";
+let ledgerDatasetId = "";
 const test = async (name, fn) => {
   await fn();
   passed++;
@@ -64,13 +78,23 @@ try {
     assert.equal((await req("/api/auth/login", { method: "POST", csrf: false, body: { email: "x", password: "y" } })).status, 403);
   });
 
-  await test("Business account creation assigns Admin and creates an isolated workspace", async () => {
+  await test("Starts without demo accounts or datasets and creates a real workspace", async () => {
+    const formerDemoAccounts = [
+      ["admin@atlasiq.local", "Admin!Atlas2026"],
+      ["analyst@atlasiq.local", "Analyst!Atlas2026"],
+      ["stakeholder@atlasiq.local", "View!Atlas2026"],
+    ];
+    for (const [email, password] of formerDemoAccounts) {
+      const response = await req("/api/auth/login", { method: "POST", body: { email, password } });
+      assert.equal(response.status, 401);
+    }
+
     const registration = await req("/api/auth/register", {
       method: "POST",
       body: {
-        name: "Portfolio Reviewer",
-        email: "reviewer@atlasiq.local",
-        password: "Password123!",
+        name: "Workspace Owner",
+        email: "owner@northstar.test",
+        password: "WorkspaceSecure123!",
         workspace_name: "Northstar Analytics",
         role: "stakeholder",
       },
@@ -78,139 +102,156 @@ try {
     assert.equal(registration.status, 201);
     assert.equal(registration.json.user.role, "admin");
     assert.equal(registration.json.user.workspace.name, "Northstar Analytics");
-    const cookie = cookieOf(registration);
-    const datasets = await req("/api/datasets", { cookie });
-    assert.equal(datasets.status, 200);
-    assert.ok(datasets.json.datasets.some((dataset) => dataset.name === "orders.csv"));
-    const demoLogin = await req("/api/auth/login", {
-      method: "POST",
-      body: { email: "admin@atlasiq.local", password: "Admin!Atlas2026" },
-    });
-    const demoDataset = (await req("/api/datasets", { cookie: cookieOf(demoLogin) })).json.datasets[0];
-    assert.equal((await req(`/api/datasets/${demoDataset.id}`, { cookie })).status, 404);
-    const workspaceMembers = await req("/api/admin/users", { cookie });
-    assert.equal(workspaceMembers.status, 200);
-    assert.equal(workspaceMembers.json.users.length, 1);
-    assert.equal((await req("/api/auth/role", { method: "POST", cookie, body: { role: "stakeholder" } })).status, 404);
-  });
+    adminCookie = cookieOf(registration);
+    adminUserId = registration.json.user.id;
 
-  await test("Analysts retain upload, join, SQL, and report authoring capabilities", async () => {
+    const datasets = await req("/api/datasets", { cookie: adminCookie });
+    assert.equal(datasets.status, 200);
+    assert.deepEqual(datasets.json.datasets, []);
+    const members = await req("/api/admin/users", { cookie: adminCookie });
+    assert.deepEqual(members.json.users.map((user) => user.email), ["owner@northstar.test"]);
+    const noInsights = await req("/api/insights/role-view", { cookie: adminCookie });
+    assert.equal(noInsights.status, 404);
+    assert.equal(noInsights.json.error.code, "DATASET_NOT_FOUND");
+
     const login = await req("/api/auth/login", {
       method: "POST",
-      body: { email: "analyst@atlasiq.local", password: "Analyst!Atlas2026" },
+      body: { email: "owner@northstar.test", password: "WorkspaceSecure123!" },
     });
     assert.equal(login.status, 200);
-    const cookie = cookieOf(login);
-    const insight = await req("/api/insights/role-view", { cookie });
-    assert.equal(insight.json.metric_name, "revenue");
-    assert.ok(insight.json.charts.category_series.some((entry) => entry.label === "Electronics"));
+    assert.equal(login.json.user.id, adminUserId);
+  });
+
+  await test("Analysts can upload, combine, and query only workspace-provided data", async () => {
     const csv = await req("/api/datasets/upload", {
       method: "POST",
-      cookie,
-      body: { filename: "extra.csv", content: "id,val\n1,100\n2,200\n" },
+      cookie: adminCookie,
+      body: {
+        filename: "ledger.csv",
+        content: "id,category,revenue,status,order_date\n1,Research,100,completed,2026-01-15\n2,Services,200,completed,2026-02-15\n3,Services,50,pending,2026-02-20\n",
+      },
     });
     const json = await req("/api/datasets/upload", {
       method: "POST",
-      cookie,
-      body: { filename: "meta.json", content: JSON.stringify([{ id: "1", note: "A" }, { id: "2", note: "B" }]) },
+      cookie: adminCookie,
+      body: { filename: "segments.json", content: JSON.stringify([{ id: "1", segment: "enterprise" }, { id: "2", segment: "growth" }]) },
     });
     assert.equal(csv.status, 201);
     assert.equal(json.status, 201);
+    ledgerDatasetId = csv.json.dataset.id;
+
+    const invitation = await req("/api/admin/invitations", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { email: "analyst@northstar.test", role: "analyst" },
+    });
+    assert.equal(invitation.status, 201);
+    const analyst = await req("/api/auth/invitations/accept", {
+      method: "POST",
+      body: { token: invitation.json.invitation.token, name: "Workspace Analyst", password: "AnalystSecure123!" },
+    });
+    assert.equal(analyst.status, 201);
+    assert.equal(analyst.json.user.role, "analyst");
+    analystCookie = cookieOf(analyst);
+    analystUserId = analyst.json.user.id;
+
+    const insight = await req("/api/insights/role-view", { cookie: analystCookie });
+    assert.equal(insight.status, 200);
+    assert.equal(insight.json.metric_name, "revenue");
+    assert.ok(insight.json.charts.category_series.some((entry) => entry.label === "Services"));
+
     const joined = await req("/api/datasets/combine", {
       method: "POST",
-      cookie,
+      cookie: analystCookie,
       body: {
         left_id: csv.json.dataset.id,
         right_id: json.json.dataset.id,
         mode: "inner",
         left_key: "id",
         right_key: "id",
-        output_name: "merged.csv",
+        output_name: "ledger_segments.csv",
       },
     });
     assert.equal(joined.status, 201);
     assert.equal(joined.json.dataset.row_count, 2);
+
     const sql = await req("/api/query/sql", {
       method: "POST",
-      cookie,
-      body: { sql: "SELECT category, COUNT(*) AS orders FROM orders GROUP BY category LIMIT 5" },
+      cookie: analystCookie,
+      body: { sql: "SELECT category, COUNT(*) AS records FROM ledger GROUP BY category LIMIT 5" },
     });
     assert.equal(sql.status, 200);
     assert.equal(sql.json.result.query_hash.length, 64);
-    assert.equal((await req("/api/query/sql", { method: "POST", cookie, body: { sql: "DROP TABLE orders" } })).status, 403);
-    assert.equal((await req("/api/datasets/upload", { method: "POST", cookie, body: { filename: "bad.xlsm", content: "macro" } })).status, 400);
+    assert.equal((await req("/api/query/sql", { method: "POST", cookie: analystCookie, body: { sql: "DROP TABLE ledger" } })).status, 403);
+    assert.equal((await req("/api/datasets/upload", { method: "POST", cookie: analystCookie, body: { filename: "bad.xlsm", content: "macro" } })).status, 400);
   });
 
-  await test("Stakeholders can read published reports and ask questions, but not inspect raw datasets", async () => {
-    const adminLogin = await req("/api/auth/login", {
+  await test("Stakeholders access shared reports but not raw workspace data", async () => {
+    const report = await req("/api/reports/generate", {
       method: "POST",
-      body: { email: "admin@atlasiq.local", password: "Admin!Atlas2026" },
+      cookie: adminCookie,
+      body: { dataset_id: ledgerDatasetId },
     });
-    const adminCookie = cookieOf(adminLogin);
-    const report = await req("/api/reports/generate", { method: "POST", cookie: adminCookie, body: {} });
     assert.equal(report.status, 201);
 
     const invitation = await req("/api/admin/invitations", {
       method: "POST",
       cookie: adminCookie,
-      body: { email: "invited@atlasiq.local", role: "stakeholder" },
+      body: { email: "stakeholder@northstar.test", role: "stakeholder" },
     });
     assert.equal(invitation.status, 201);
     const token = invitation.json.invitation.token;
-    const inviteDetails = await req(`/api/auth/invitations/${token}`);
-    assert.equal(inviteDetails.status, 200);
-    assert.equal(inviteDetails.json.invitation.workspace, "AtlasIQ Demo Workspace");
-    const accepted = await req("/api/auth/invitations/accept", {
+    const details = await req(`/api/auth/invitations/${token}`);
+    assert.equal(details.status, 200);
+    assert.equal(details.json.invitation.workspace, "Northstar Analytics");
+
+    const stakeholder = await req("/api/auth/invitations/accept", {
       method: "POST",
-      body: { token, name: "Invited Teammate", password: "SecurePass123!" },
+      body: { token, name: "Workspace Stakeholder", password: "StakeholderSecure123!" },
     });
-    assert.equal(accepted.status, 201);
-    assert.equal(accepted.json.user.role, "stakeholder");
-    assert.equal(accepted.json.user.workspace_id, adminLogin.json.user.workspace_id);
+    assert.equal(stakeholder.status, 201);
+    assert.equal(stakeholder.json.user.role, "stakeholder");
+    assert.equal(stakeholder.json.user.workspace_id, report.json.report.workspace_id);
+    stakeholderCookie = cookieOf(stakeholder);
     assert.equal((await req("/api/auth/invitations/accept", { method: "POST", body: { token, name: "Second Use", password: "SecurePass123!" } })).status, 400);
 
-    const stakeholderLogin = await req("/api/auth/login", {
-      method: "POST",
-      body: { email: "stakeholder@atlasiq.local", password: "View!Atlas2026" },
-    });
-    const cookie = cookieOf(stakeholderLogin);
-    assert.equal((await req("/api/reports", { cookie })).status, 200);
-    assert.equal((await req("/api/datasets", { cookie })).status, 403);
-    assert.equal((await req("/api/datasets/orders", { cookie })).status, 403);
-    assert.equal((await req("/api/query/sql", { method: "POST", cookie, body: { sql: "SELECT * FROM orders" } })).status, 403);
+    const reports = await req("/api/reports", { cookie: stakeholderCookie });
+    assert.equal(reports.status, 200);
+    assert.equal(reports.json.reports.length, 1);
+    assert.equal((await req("/api/datasets", { cookie: stakeholderCookie })).status, 403);
+    assert.equal((await req(`/api/datasets/${ledgerDatasetId}`, { cookie: stakeholderCookie })).status, 403);
+    assert.equal((await req("/api/query/sql", { method: "POST", cookie: stakeholderCookie, body: { sql: "SELECT * FROM ledger" } })).status, 403);
     const answer = await req("/api/assistant/ask", {
       method: "POST",
-      cookie,
-      body: { question: "What is the data health?", dataset_id: "missing" },
+      cookie: stakeholderCookie,
+      body: { question: "What is the data health?", dataset_id: ledgerDatasetId },
     });
     assert.equal(answer.status, 200);
     assert.match(answer.json.answer, /verified findings/i);
     assert.equal(answer.json.mode, "evidence-summary");
   });
 
-  await test("Admins manage assigned roles and CSV exports neutralize formulas", async () => {
-    const login = await req("/api/auth/login", {
-      method: "POST",
-      body: { email: "admin@atlasiq.local", password: "Admin!Atlas2026" },
-    });
-    const cookie = cookieOf(login);
-    const roleChange = await req("/api/admin/users/u_analyst/role", {
+  await test("Admins manage workspace roles and CSV exports neutralize formulas", async () => {
+    const roleChange = await req(`/api/admin/users/${analystUserId}/role`, {
       method: "PATCH",
-      cookie,
+      cookie: adminCookie,
       body: { role: "stakeholder" },
     });
     assert.equal(roleChange.status, 200);
     assert.equal(roleChange.json.user.role, "stakeholder");
-    assert.equal((await req("/api/admin/users/u_admin/role", { method: "PATCH", cookie, body: { role: "analyst" } })).status, 400);
+    assert.equal((await req(`/api/admin/users/${adminUserId}/role`, { method: "PATCH", cookie: adminCookie, body: { role: "analyst" } })).status, 400);
+
     const exported = await req("/api/export/csv", {
       method: "POST",
-      cookie,
+      cookie: adminCookie,
       body: { columns: ["formula"], rows: [{ formula: "=1+1" }] },
     });
     assert.equal(exported.status, 200);
     assert.match(exported.text, /'=1\+1/);
-    await req("/api/auth/logout", { method: "POST", cookie });
-    assert.equal((await req("/api/auth/me", { cookie })).status, 401);
+    await req("/api/auth/logout", { method: "POST", cookie: adminCookie });
+    assert.equal((await req("/api/auth/me", { cookie: adminCookie })).status, 401);
+    assert.equal((await req("/api/auth/me", { cookie: analystCookie })).status, 200);
+    assert.equal((await req("/api/auth/me", { cookie: stakeholderCookie })).status, 200);
   });
 
   console.log(`\nALL ${passed} E2E TESTS PASSED`);
