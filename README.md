@@ -11,6 +11,7 @@ AtlasIQ is a role-aware business intelligence workspace for small teams that nee
 - Flatten nested object fields into dot-notation columns and split nested object arrays into related child tables. Excel sheets and SQLite tables import as separate datasets.
 - Normalize data with duplicate removal and whitespace/empty-value cleanup; roles and workspace boundaries apply to uploads and clean operations.
 - Combine datasets with an inner join, left join, or union, then analyze the result.
+- Admins and Analysts can select multiple datasets in the catalog and remove them with a confirmation dialog: soft delete moves them to a workspace trash view, and permanent delete removes them immediately. Admins can restore datasets from trash. All deletion actions are audit-logged.
 - Use the bounded read-only SQL studio for filters, grouping, sorting, and `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX` aggregates.
 - Review deterministic role-aware insights and publish reports with evidence identifiers.
 - Ask questions about verified summaries. When Gemini is configured, it receives summary and report context rather than raw dataset rows.
@@ -23,7 +24,7 @@ The analytics are useful for operational exploration and reporting. They are not
 | Role | Workspace access |
 | --- | --- |
 | Admin | Full workspace-scoped access to all Analyst and Stakeholder capabilities, plus member/role management, audit monitoring, and role-specific dashboard previews. |
-| Analyst | Upload and combine data, inspect profiles, run read-only SQL, and publish reports. |
+| Analyst | Upload, combine, and delete data; inspect profiles, run read-only SQL, and publish reports. Analysts can permanently delete items in Trash but cannot restore them. |
 | Stakeholder | Read published reports and verified summaries and ask questions. Raw dataset browsing, upload, SQL, and report creation are denied by the API. |
 
 The person who registers a workspace becomes its first Admin. Additional users join through single-use invitations. Roles and tenant scope are checked on the API; hiding a control in the UI is not the authorization boundary.
@@ -69,7 +70,7 @@ Open `http://127.0.0.1:3000`. For frontend hot reload, run `npm run api:dev` and
 
 The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. The check command validates Node syntax and performs the strict frontend TypeScript check.
 
-Uploads use multipart streaming with a 12 MiB request cap, a 25,000-row/500-column dataset bound, at most 25 files per request, and ZIP expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
+Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file/request remains capped at 12 MiB, datasets at 25,000 rows and 500 columns, and ZIP extraction has expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
 
 ## Environment configuration
 

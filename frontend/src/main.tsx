@@ -4,7 +4,7 @@ import {
   ChevronDown, ChevronRight, CircleHelp, Database, Download, FileBarChart2,
   Eye, EyeOff, FileClock, FilePlus2, Gauge, KeyRound, LayoutDashboard, LockKeyhole,
   FileText, LogOut, Menu, MessageSquareText, MoreHorizontal, Plus, Search, Send,
-  Settings2, ShieldCheck, Sparkles, Table2, Upload, Users, X,
+  Settings2, ShieldCheck, Sparkles, Table2, Upload, Users, X, Trash2, ArchiveRestore,
 } from "lucide-react";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer,
@@ -35,7 +35,10 @@ type Dataset = {
   column_count: number;
   quality_score: { overall: number; completeness: number; validity: number; uniqueness: number };
   created_at: string;
+  trashed_at?: string;
+  deleted_by?: string;
 };
+type PendingDelete = { items: Pick<Dataset, "id" | "name">[]; fromTrash: boolean };
 type ProfileColumn = {
   name: string;
   type: string;
@@ -183,6 +186,13 @@ const roleDescription: Record<Role, string> = {
 };
 const fmt = new Intl.NumberFormat("en-US");
 const money = (value: string | number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(Number(value) || 0);
+const compactMetric = (value: number, currency: boolean) => {
+  const abs = Math.abs(value);
+  const prefix = currency ? "$" : "";
+  if (abs >= 1_000_000) return `${prefix}${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (abs >= 1_000) return `${prefix}${(value / 1_000).toFixed(abs >= 10_000 ? 0 : 1).replace(/\.0$/, "")}k`;
+  return currency ? money(value) : fmt.format(value);
+};
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
 const can = (user: User, capability: string) => user.role === "admin" || user.capabilities.includes(capability);
 
@@ -320,10 +330,10 @@ function EdaCards({ exploratory, metricLabel, formatMetric }: {
   if (!exploratory) return null;
   const { histogram, correlation_matrix: correlations, grouped_summary: groups, word_frequency: words, ngrams, tf_idf_keyphrases: keyphrases, entity_candidates: entities, sentiment_distribution: sentiment } = exploratory;
   return <section className="eda-grid" aria-label="Recommended exploratory analysis">
-    {histogram.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL DISTRIBUTION</p><h2>{metricLabel} histogram</h2></div><span className="tiny-tag">Distribution</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, bottom: 8, left: -20 }}><CartesianGrid stroke="#edf0ea" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 9 }} allowDecimals={false} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></article>}
+    {histogram.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL DISTRIBUTION</p><h2>{metricLabel} histogram</h2></div><span className="tiny-tag">Distribution</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, bottom: 8, left: 4 }}><CartesianGrid stroke="#edf0ea" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 9 }} allowDecimals={false} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></article>}
     {groups.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">CATEGORY × MEASURE</p><h2>Grouped summary</h2></div><span className="tiny-tag">Mean · median · IQR</span></div><div className="table-scroll eda-table"><table><thead><tr><th>Group</th><th>Rows</th><th>Mean</th><th>Median</th><th>IQR</th><th>Std dev</th></tr></thead><tbody>{groups.map((group) => <tr key={group.label}><td>{group.label}</td><td>{fmt.format(group.count)}</td><td>{formatMetric(group.mean)}</td><td>{formatMetric(group.median)}</td><td>{formatMetric(group.iqr)}</td><td>{formatMetric(group.standard_deviation)}</td></tr>)}</tbody></table></div></article>}
     {correlations.length > 1 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL RELATIONSHIPS</p><h2>Correlation heatmap</h2></div><span className="tiny-tag">Pearson r</span></div><div className="table-scroll eda-table"><table className="correlation-table"><thead><tr><th>Field</th>{correlations.map((row) => <th key={row.name}>{row.name}</th>)}</tr></thead><tbody>{correlations.map((row) => <tr key={row.name}><th>{row.name}</th>{row.values.map((cell) => <td key={cell.column} style={cell.value === null ? undefined : { backgroundColor: cell.value >= 0 ? `rgba(111, 151, 70, ${Math.abs(cell.value) * .32})` : `rgba(186, 112, 90, ${Math.abs(cell.value) * .32})` }}>{cell.value === null ? "—" : cell.value.toFixed(2)}</td>)}</tr>)}</tbody></table></div></article>}
-    {words.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">TEXT CORPUS</p><h2>Frequent terms & sentiment</h2></div><span className="tiny-tag">Heuristic NLP</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={words.slice(0, 8)} layout="vertical" margin={{ top: 4, right: 8, bottom: 4, left: 3 }}><XAxis type="number" hide /><YAxis type="category" dataKey="word" width={76} axisLine={false} tickLine={false} tick={{ fill: "#687263", fontSize: 9 }} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div><div className="sentiment-row"><span>Positive <b>{sentiment.positive}</b></span><span>Neutral <b>{sentiment.neutral}</b></span><span>Negative <b>{sentiment.negative}</b></span></div><div className="text-enrichment"><span>Keyphrases: {keyphrases.slice(0, 5).map((item) => item.term).join(", ") || "—"}</span><span>Frequent n-grams: {ngrams.slice(0, 4).map((item) => item.phrase).join(", ") || "—"}</span><span>Entity candidates: {entities.slice(0, 5).map((item) => item.entity).join(", ") || "—"}</span></div></article>}
+    {words.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">TEXT CORPUS</p><h2>Frequent terms & sentiment</h2></div><span className="tiny-tag">Heuristic NLP</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={words.slice(0, 8)} layout="vertical" margin={{ top: 4, right: 8, bottom: 4, left: 4 }}><XAxis type="number" hide /><YAxis type="category" dataKey="word" width={76} axisLine={false} tickLine={false} tick={{ fill: "#687263", fontSize: 9 }} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div><div className="sentiment-row"><span>Positive <b>{sentiment.positive}</b></span><span>Neutral <b>{sentiment.neutral}</b></span><span>Negative <b>{sentiment.negative}</b></span></div><div className="text-enrichment"><span>Keyphrases: {keyphrases.slice(0, 5).map((item) => item.term).join(", ") || "—"}</span><span>Frequent n-grams: {ngrams.slice(0, 4).map((item) => item.phrase).join(", ") || "—"}</span><span>Entity candidates: {entities.slice(0, 5).map((item) => item.entity).join(", ") || "—"}</span></div></article>}
   </section>;
 }
 
@@ -362,18 +372,18 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
     <section className="metric-grid">
       <MetricCard label={dashboardRole === "stakeholder" ? "Data health" : `Tracked ${metricLabel}`} value={dashboardRole === "stakeholder" ? `${insight?.quality_score.overall ?? 0}%` : formatMetric(totalAmount)} note={dashboardRole === "stakeholder" ? "Quality checks passed" : `Verified from ${insight?.dataset_name ?? "workspace data"}`} icon={Gauge} tone="mint" />
       <MetricCard label="Records analyzed" value={fmt.format(insight?.dataset_row_count ?? 0)} note="Across the selected data source" icon={Database} tone="blue" />
-      <MetricCard label="Leading category" value={bestCategory?.label ?? "—"} note={bestCategory ? `${money(bestCategory.value)} verified volume` : "No category breakdown"} icon={BarChart3} tone="lilac" />
+      <MetricCard label="Leading category" value={bestCategory?.label ?? "—"} note={bestCategory ? `${formatMetric(bestCategory.value)} verified volume` : "No category breakdown"} icon={BarChart3} tone="lilac" />
       <MetricCard label="Published reports" value={String(reports.length).padStart(2, "0")} note={reports.length ? "Ready for your team" : "Create your first brief"} icon={FileBarChart2} tone="amber" />
     </section>
     <section className="chart-grid">
       <article className="surface-card trend-card">
         <div className="section-heading"><div><p className="overline">PERFORMANCE</p><h2>{`${metricLabel.charAt(0).toUpperCase()}${metricLabel.slice(1)} over time`}</h2></div><span className="tiny-tag"><span /> Verified data</span></div>
         <div className="chart-total">{formatMetric(totalAmount)}<span> tracked</span></div>
-        {monthlyData.length > 1 ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={monthlyData} margin={{ top: 10, right: 12, left: -18, bottom: 0 }}>
+        {monthlyData.length > 1 ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={monthlyData} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
           <defs><linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#92bd57" stopOpacity={0.28} /><stop offset="95%" stopColor="#92bd57" stopOpacity={0.01} /></linearGradient></defs>
           <CartesianGrid stroke="#e9ece5" vertical={false} />
           <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#98a095", fontSize: 11 }} dy={10} />
-          <YAxis axisLine={false} tickLine={false} tick={{ fill: "#98a095", fontSize: 11 }} tickFormatter={(value: number) => insight?.metric_currency ? `$${Math.round(value / 1000)}k` : fmt.format(value)} />
+          <YAxis axisLine={false} tickLine={false} tick={{ fill: "#98a095", fontSize: 11 }} tickFormatter={(value: number) => compactMetric(value, Boolean(insight?.metric_currency))} width={72} />
           <Tooltip formatter={(value) => [formatMetric(Number(value)), metricLabel]} contentStyle={{ borderRadius: 12, border: "1px solid #e8ebe4", boxShadow: "0 10px 24px #17251d12" }} />
           <Area type="monotone" dataKey="value" stroke="#739740" strokeWidth={2.5} fill="url(#revenueFill)" activeDot={{ r: 5, fill: "#739740", stroke: "#fff", strokeWidth: 3 }} />
         </AreaChart></ResponsiveContainer></div> : <div className="empty-chart">There are not enough dated records for a trend yet.</div>}
@@ -381,10 +391,10 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
       </article>
       <article className="surface-card category-card">
         <div className="section-heading"><div><p className="overline">WHERE IT'S COMING FROM</p><h2>Category mix</h2></div><button className="icon-quiet" onClick={() => onGo("catalog")} aria-label="Open data catalog"><MoreHorizontal size={19} /></button></div>
-        {categoryData.length ? <div className="category-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categoryData.slice(0, 5)} layout="vertical" margin={{ left: 0, right: 14, top: 4, bottom: 0 }} barCategoryGap={16}>
+        {categoryData.length ? <div className="category-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categoryData.slice(0, 5)} layout="vertical" margin={{ left: 4, right: 14, top: 4, bottom: 0 }} barCategoryGap={16}>
           <CartesianGrid stroke="#edf0ea" horizontal={false} />
           <XAxis type="number" hide />
-          <YAxis type="category" dataKey="label" width={94} axisLine={false} tickLine={false} tick={{ fill: "#666f65", fontSize: 11.5 }} />
+          <YAxis type="category" dataKey="label" width={94} axisLine={false} tickLine={false} tick={{ fill: "#666f65", fontSize: 11.5 }} tickFormatter={(label: string) => label.length > 16 ? `${label.slice(0, 15)}…` : label} />
           <Tooltip formatter={(value) => [formatMetric(Number(value)), metricLabel]} cursor={{ fill: "#f6f7f3" }} contentStyle={{ borderRadius: 12, border: "1px solid #e8ebe4" }} />
           <Bar dataKey="value" fill="#809e52" radius={[0, 5, 5, 0]} maxBarSize={15} />
         </BarChart></ResponsiveContainer></div> : <div className="empty-chart">No category comparison available.</div>}
@@ -411,24 +421,53 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
   </div>;
 }
 
-function Catalog({ datasets, user, onUpload, onInspect, onCombine, busy }: {
+function Catalog({ datasets, user, onUpload, onInspect, onCombine, onDelete, onDeleteMany, onOpenTrash, trashCount, busy }: {
   datasets: Dataset[]; user: User; onUpload: (files: FileList | null) => void;
-  onInspect: (id: string) => void; onCombine: () => void; busy: boolean;
+  onInspect: (id: string) => void; onCombine: () => void; onDelete: (id: string, name: string) => void;
+  onDeleteMany: (items: Pick<Dataset, "id" | "name">[]) => void;
+  onOpenTrash: () => void; trashCount: number; busy: boolean;
 }) {
   const [dragging, setDragging] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const canDelete = can(user, "dataset:delete");
+  const selectedDatasets = datasets.filter((dataset) => selectedIds.includes(dataset.id));
+  const allSelected = datasets.length > 0 && selectedDatasets.length === datasets.length;
+  useEffect(() => {
+    const availableIds = new Set(datasets.map((dataset) => dataset.id));
+    setSelectedIds((current) => current.filter((id) => availableIds.has(id)));
+  }, [datasets]);
   return <div className="page-enter">
     <div className="page-title-row"><div><p className="overline">THE RAW MATERIAL</p><h1>Data catalog</h1><p className="page-lede">One trusted place for the datasets behind your decisions.</p></div>
-      <div className="welcome-actions">{can(user, "dataset:combine") && <button className="button button-light" onClick={onCombine}><Plus size={16} /> Combine data</button>}{can(user, "dataset:upload") && <label className="button button-dark upload-button"><Upload size={15} />{busy ? "Preparing…" : "Add dataset"}<input type="file" accept=".csv,.tsv,.xlsx,.xls,.parquet,.feather,.sqlite,.db,.json,.jsonl,.xml,.yaml,.yml,.txt,.log,.md,.pdf,.zip" multiple disabled={busy} onChange={(event) => { onUpload(event.target.files); event.currentTarget.value = ""; }} /></label>}</div>
+      <div className="welcome-actions">{can(user, "dataset:delete") && <button className="button button-light" onClick={onOpenTrash} aria-label="Open trash"><Trash2 size={15} /> Trash{trashCount > 0 && <span className="trash-count">{trashCount}</span>}</button>}{can(user, "dataset:combine") && <button className="button button-light" onClick={onCombine}><Plus size={16} /> Combine data</button>}{can(user, "dataset:upload") && <label className="button button-dark upload-button"><Upload size={15} />{busy ? "Preparing…" : "Add dataset"}<input type="file" accept=".csv,.tsv,.xlsx,.xls,.parquet,.feather,.sqlite,.db,.json,.jsonl,.xml,.yaml,.yml,.txt,.log,.md,.pdf,.zip" multiple disabled={busy} onChange={(event) => { onUpload(event.target.files); event.currentTarget.value = ""; }} /></label>}</div>
     </div>
     {can(user, "dataset:upload") && <div className={`upload-dropzone ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); onUpload(event.dataTransfer.files); }}>
-      <span className="drop-icon"><Upload size={19} /></span><span><b>Drop files here to add data</b><small>CSV, TSV, Excel, Parquet, Feather, SQLite, JSON, XML, YAML, text, PDF, or ZIP · 12 MB per request</small></span>
+      <span className="drop-icon"><Upload size={19} /></span><span><b>Drop files here to add data</b><small>CSV, TSV, Excel, Parquet, Feather, SQLite, JSON, XML, YAML, text, PDF, or ZIP · No upload-count cap · 12 MiB per file</small></span>
     </div>}
     <div className="catalog-summary"><div className="summary-cell"><span className="summary-icon"><Database size={17} /></span><span><b>{datasets.length}</b><small>Data sources</small></span></div><div className="summary-cell"><span className="summary-icon lavender"><Table2 size={17} /></span><span><b>{fmt.format(datasets.reduce((sum, dataset) => sum + dataset.row_count, 0))}</b><small>Total records</small></span></div><div className="summary-cell"><span className="summary-icon blue"><ShieldCheck size={17} /></span><span><b>{datasets.length ? Math.round(datasets.reduce((sum, dataset) => sum + dataset.quality_score.overall, 0) / datasets.length) : 0}%</b><small>Average data quality</small></span></div></div>
-    <section className="surface-card catalog-table-card"><div className="table-heading"><div><h2>Workspace data</h2><p>{can(user, "dataset:upload") ? "Uploaded data is private to this workspace." : "Datasets shared with your workspace."}</p></div><span className="tiny-tag"><span /> Live registry</span></div>
-      <div className="table-scroll"><table><thead><tr><th>Dataset</th><th>Format</th><th>Records</th><th>Fields</th><th>Data health</th><th>Added</th><th /></tr></thead><tbody>
-        {datasets.map((dataset) => <tr key={dataset.id}><td><div className="dataset-cell"><span className="dataset-file"><Table2 size={17} /></span><span><b>{dataset.name}</b><small>{dataset.table_name}</small></span></div></td><td><span className="format-tag">{dataset.format}</span></td><td>{fmt.format(dataset.row_count)}</td><td>{dataset.column_count}</td><td><span className={`quality-pill ${dataset.quality_score.overall > 90 ? "good" : "review"}`}><span />{dataset.quality_score.overall}%</span></td><td>{new Date(dataset.created_at).toLocaleDateString()}</td><td><button className="icon-quiet" onClick={() => onInspect(dataset.id)} aria-label={`Inspect ${dataset.name}`}><ChevronRight size={17} /></button></td></tr>)}
+    <section className="surface-card catalog-table-card"><div className="table-heading"><div><h2>Workspace data</h2><p>{canDelete ? "Use the checkboxes to select datasets for bulk deletion." : can(user, "dataset:upload") ? "Uploaded data is private to this workspace." : "Datasets shared with your workspace."}</p></div>{canDelete && <div className="catalog-selection-actions">{selectedDatasets.length > 0 ? <><span className="tiny-tag">{selectedDatasets.length} selected</span><button className="button button-danger" onClick={() => onDeleteMany(selectedDatasets.map(({ id, name }) => ({ id, name })))} disabled={busy}><Trash2 size={15} /> Delete selected</button><button className="button button-light" onClick={() => setSelectedIds([])} disabled={busy}>Clear selection</button></> : <span className="tiny-tag"><span /> Live registry</span>}</div>}</div>
+      <div className="table-scroll"><table><thead><tr>{canDelete && <th><input type="checkbox" aria-label="Select all datasets" checked={allSelected} disabled={!datasets.length || busy} onChange={(event) => setSelectedIds(event.target.checked ? datasets.map((dataset) => dataset.id) : [])} /></th>}<th>Dataset</th><th>Format</th><th>Records</th><th>Fields</th><th>Data health</th><th>Added</th><th /></tr></thead><tbody>
+        {datasets.map((dataset) => <tr key={dataset.id}>{canDelete && <td><input type="checkbox" aria-label={`Select ${dataset.name}`} checked={selectedIds.includes(dataset.id)} disabled={busy} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, dataset.id] : current.filter((id) => id !== dataset.id))} /></td>}<td><div className="dataset-cell"><span className="dataset-file"><Table2 size={17} /></span><span><b>{dataset.name}</b><small>{dataset.table_name}</small></span></div></td><td><span className="format-tag">{dataset.format}</span></td><td>{fmt.format(dataset.row_count)}</td><td>{dataset.column_count}</td><td><span className={`quality-pill ${dataset.quality_score.overall > 90 ? "good" : "review"}`}><span />{dataset.quality_score.overall}%</span></td><td>{new Date(dataset.created_at).toLocaleDateString()}</td><td><button className="icon-quiet" onClick={() => onInspect(dataset.id)} aria-label={`Inspect ${dataset.name}`}><ChevronRight size={17} /></button>{canDelete && <button className="icon-quiet" onClick={(event) => { event.stopPropagation(); onDelete(dataset.id, dataset.name); }} aria-label={`Delete ${dataset.name}`}><Trash2 size={15} /></button>}</td></tr>)}
       </tbody></table></div>
       {!datasets.length && <div className="empty-state"><Database size={25} /><b>No datasets yet</b><span>Add files in supported tabular, text, or archive formats to start exploring.</span></div>}
+    </section>
+  </div>;
+}
+
+function TrashView({ datasets, user, onRestore, onPurge, onBack, busy }: {
+  datasets: Dataset[]; user: User; onRestore: (id: string) => void; onPurge: (id: string, name: string) => void; onBack: () => void; busy: boolean;
+}) {
+  return <div className="page-enter">
+    <div className="page-title-row"><div><p className="overline">TRASH / ARCHIVE</p><h1>Deleted datasets</h1><p className="page-lede">Soft-deleted datasets are held here until they are restored or permanently removed.</p></div>
+      <div className="welcome-actions"><button className="button button-light" onClick={onBack}><ArrowRight size={15} /> Back to catalog</button></div>
+    </div>
+    <section className="surface-card catalog-table-card">
+      <div className="table-heading"><div><h2>Workspace trash</h2><p>Restoring returns a dataset to the catalog with its data intact.</p></div><span className="tiny-tag"><span /> {datasets.length} in trash</span></div>
+      {datasets.length ? <div className="table-scroll"><table><thead><tr><th>Dataset</th><th>Format</th><th>Records</th><th>Fields</th><th>Deleted</th><th>Deleted by</th><th /></tr></thead><tbody>
+        {datasets.map((dataset) => <tr key={dataset.id}><td><div className="dataset-cell"><span className="dataset-file trash"><Trash2 size={17} /></span><span><b>{dataset.name}</b><small>{dataset.table_name}</small></span></div></td><td><span className="format-tag">{dataset.format}</span></td><td>{fmt.format(dataset.row_count)}</td><td>{dataset.column_count}</td><td>{dataset.trashed_at ? new Date(dataset.trashed_at).toLocaleDateString() : "—"}</td><td>{dataset.deleted_by ?? "—"}</td><td>
+          {can(user, "dataset:restore") && <button className="icon-quiet" onClick={() => onRestore(dataset.id)} disabled={busy} aria-label={`Restore ${dataset.name}`} title="Restore"><ArchiveRestore size={15} /></button>}
+          {can(user, "dataset:delete") && <button className="icon-quiet danger" onClick={() => onPurge(dataset.id, dataset.name)} disabled={busy} aria-label={`Permanently delete ${dataset.name}`} title="Delete permanently"><Trash2 size={15} /></button>}
+        </td></tr>)}
+      </tbody></table></div> : <div className="empty-state"><Trash2 size={25} /><b>Trash is empty</b><span>Soft-deleted datasets will appear here before permanent removal.</span></div>}
     </section>
   </div>;
 }
@@ -490,11 +529,12 @@ function ReportsView({ reports, user, hasDatasets, onGenerate, busy, onDownload 
   </div>;
 }
 
-function Assistant({ messages, onAsk, busy, hasData, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge }: {
+function Assistant({ messages, onAsk, busy, hasData, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge, userName, onClear }: {
   messages: ChatMessage[]; onAsk: (question: string) => void; busy: boolean; hasData: boolean; canUpload: boolean;
   knowledgeDocuments: KnowledgeDocument[]; canManageKnowledge: boolean; onOpenCatalog: () => void;
   onAddKnowledge: (document: { title: string; source: string; content: string }) => Promise<boolean>;
   onDeleteKnowledge: (id: string) => void;
+  userName: string; onClear: () => void;
 }) {
   const [question, setQuestion] = useState("");
   const suggestions = ["What stands out in the latest results?", "Which category is leading?", "How healthy is this data?"];
@@ -503,9 +543,9 @@ function Assistant({ messages, onAsk, busy, hasData, canUpload, knowledgeDocumen
     <div className="page-title-row"><div><p className="overline">YOUR EVIDENCE, IN CONTEXT</p><h1>Ask AtlasIQ</h1><p className="page-lede">A thoughtful answer to the question behind the numbers.</p></div><span className="ai-ready"><span /> {busy ? "Thinking" : "Grounded in verified reports"}</span></div>
     {hasData ? <div className="assistant-layout">
       <section className="surface-card conversation">
-        <div className="conversation-header"><span className="ai-avatar"><Sparkles size={17} /></span><div><b>AtlasIQ analyst</b><small>Answers cite the verified evidence they use</small></div><span className="online-indicator"><i /> Ready</span></div>
+        <div className="conversation-header"><span className="ai-avatar"><Sparkles size={17} /></span><div><b>AtlasIQ analyst</b><small>Answers cite the verified evidence they use</small></div>{messages.length > 0 && <button className="icon-quiet" onClick={onClear} disabled={busy} aria-label="Start a new conversation" title="New conversation"><X size={15} /></button>}<span className="online-indicator"><i /> Ready</span></div>
         <div className="message-list" aria-live="polite">
-          <div className="message assistant-message"><span className="message-avatar"><Bot size={16} /></span><div><p>Hi {`there`}. I can help unpack the published analysis in this workspace. Ask me about a trend, a category, or what a report means.</p><small>Grounded in your workspace insights</small></div></div>
+          <div className="message assistant-message"><span className="message-avatar"><Bot size={16} /></span><div><p>Hi {userName.split(" ")[0]}. I can help unpack the published analysis in this workspace. Ask me about a trend, a category, or what a report means — follow-up questions work too.</p><small>Grounded in your workspace insights</small></div></div>
           {messages.map((message, index) => <div className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={`${index}-${message.text.slice(0, 16)}`}>
             {message.role === "assistant" && <span className="message-avatar"><Bot size={16} /></span>}
             <div className="message-bubble"><p>{message.text}</p>{message.evidence && <small><ShieldCheck size={12} /> Evidence {message.evidence} · {message.mode === "gemini-generate-content" ? "Live LLM" : message.mode === "evidence-summary" ? "Evidence-only" : "RAG-assisted"}</small>}</div>
@@ -616,6 +656,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [view, setView] = useState("overview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [trashDatasets, setTrashDatasets] = useState<Dataset[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
   const [insight, setInsight] = useState<Insight | null>(null);
   const [members, setMembers] = useState<TeamMember[]>([]);
@@ -641,6 +682,8 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [activeDatasetId, setActiveDatasetId] = useState("");
   const [monitoringRole, setMonitoringRole] = useState<Role>("admin");
   const [toastTimer, setToastTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [showTrash, setShowTrash] = useState(false);
   const nav = navItems[user.role];
   const currentPage = nav.find((item) => item.id === view)?.label ?? "Overview";
   const currentLeft = datasets.find((dataset) => dataset.id === leftId);
@@ -671,6 +714,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       if (can(user, "audit:read")) tasks.push(api<{ events: AuditEvent[] }>("/api/audit").then(({ events: items }) => setEvents(items)));
       if (can(user, "assistant:ask")) tasks.push(optionalApi<{ documents: KnowledgeDocument[] }>("/api/knowledge", { documents: [] }).then(({ documents }) => setKnowledgeDocuments(documents)));
       await Promise.all(tasks);
+      await loadTrash();
       const insightParams = new URLSearchParams();
       if (datasetId && can(user, "dataset:read")) insightParams.set("dataset_id", datasetId);
       if (user.role === "admin" && viewAsRole !== "admin") insightParams.set("view_as", viewAsRole);
@@ -784,6 +828,61 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     });
   };
 
+  const loadTrash = useCallback(async () => {
+    if (!can(user, "dataset:read")) return;
+    try {
+      const response = await api<{ datasets: Dataset[] }>("/api/datasets/trash");
+      setTrashDatasets(response.datasets);
+    } catch {
+      setTrashDatasets([]);
+    }
+  }, [user]);
+
+  const openDeleteConfirm = (id: string, name: string, fromTrash: boolean) => {
+    setPendingDelete({ items: [{ id, name }], fromTrash });
+  };
+
+  const closeDeleteConfirm = () => setPendingDelete(null);
+
+  const openBulkDeleteConfirm = (items: Pick<Dataset, "id" | "name">[]) => {
+    setPendingDelete({ items, fromTrash: false });
+  };
+
+  const performDelete = (items: Pick<Dataset, "id" | "name">[], permanent: boolean, fromTrash: boolean) => {
+    const hard = permanent || fromTrash;
+    void runAction(async () => {
+      const failures: string[] = [];
+      for (const { id, name } of items) {
+        try {
+          if (fromTrash) {
+            await api(`/api/datasets/trash/${encodeURIComponent(id)}`, { method: "DELETE" });
+          } else {
+            const url = `/api/datasets/${encodeURIComponent(id)}${permanent ? "?permanent=1" : ""}`;
+            await api(url, { method: "DELETE" });
+          }
+        } catch (reason) {
+          failures.push(`${name}: ${reason instanceof Error ? reason.message : "Request failed."}`);
+        }
+      }
+      await refresh(activeDatasetId);
+      await loadTrash();
+      setPendingDelete(null);
+      if (failures.length) {
+        const deletedCount = items.length - failures.length;
+        const moreFailures = failures.length > 3 ? ` ${failures.length - 3} more failed.` : "";
+        throw new Error(`${deletedCount} of ${items.length} datasets were deleted; ${failures.length} failed. ${failures.slice(0, 3).join(" ")}${moreFailures}`);
+      }
+    }, hard
+      ? `${items.length} ${items.length === 1 ? "dataset" : "datasets"} permanently deleted.`
+      : `${items.length} ${items.length === 1 ? "dataset" : "datasets"} moved to trash.`);
+  };
+
+  const restoreDataset = (id: string) => void runAction(async () => {
+    await api(`/api/datasets/${encodeURIComponent(id)}/restore`, { method: "POST" });
+    await refresh(activeDatasetId);
+    await loadTrash();
+  }, "Dataset restored from trash.");
+
   const openCombine = () => {
     if (datasets.length < 2) {
       setError("Add at least two datasets before combining them.");
@@ -823,10 +922,11 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   };
 
   const ask = (question: string) => {
+    const history = messages.slice(-6).map(({ role, text }) => ({ role, text }));
     setMessages((existing) => [...existing, { role: "user", text: question }]);
     setActionBusy(true);
     setError("");
-    void api<{ answer: string; mode: string; evidence_id: string }>("/api/assistant/ask", { method: "POST", body: JSON.stringify({ question, dataset_id: activeDatasetId || undefined }) })
+    void api<{ answer: string; mode: string; evidence_id: string }>("/api/assistant/ask", { method: "POST", body: JSON.stringify({ question, dataset_id: activeDatasetId || undefined, history }) })
       .then((response) => setMessages((existing) => [...existing, { role: "assistant", text: response.answer, mode: response.mode, evidence: response.evidence_id }]))
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Assistant could not answer."))
       .finally(() => setActionBusy(false));
@@ -869,9 +969,10 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const content = (() => {
     if (loading && !insight) return <div className="loading-screen"><span className="spinner dark" /><b>Preparing your workspace…</b></div>;
     if (view === "overview") return <Overview user={user} insight={insight} reports={reports} datasets={datasets} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
-    if (view === "catalog") return <Catalog datasets={datasets} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} busy={actionBusy} />;
+    if (view === "catalog" && showTrash) return <TrashView datasets={trashDatasets} user={user} onRestore={restoreDataset} onPurge={(id, name) => openDeleteConfirm(id, name, true)} onBack={() => setShowTrash(false)} busy={actionBusy} />;
+    if (view === "catalog") return <Catalog datasets={datasets} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} onDelete={(id, name) => openDeleteConfirm(id, name, false)} onDeleteMany={openBulkDeleteConfirm} onOpenTrash={() => { void loadTrash(); setShowTrash(true); }} trashCount={trashDatasets.length} busy={actionBusy} />;
     if (view === "reports") return <ReportsView reports={reports} user={user} hasDatasets={datasets.length > 0} onGenerate={generateReport} busy={actionBusy} onDownload={downloadReport} />;
-    if (view === "assistant") return <Assistant messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} />;
+    if (view === "assistant") return <Assistant messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} userName={user.name} onClear={() => setMessages([])} />;
     if (view === "sql" && can(user, "sql:execute")) return <QueryStudio datasets={datasets} result={queryResult} onRun={runQuery} onExport={exportQuery} busy={actionBusy} />;
     if (view === "team" && can(user, "users:manage")) return <Team members={members} user={user} onRoleChange={updateRole} busy={busyMember} onNotify={notify} />;
     if (view === "audit" && can(user, "audit:read")) return <Audit events={events} />;
@@ -882,7 +983,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
       <div className="sidebar-brand"><Brand /><span className="workspace-label">WORKSPACE</span></div>
       <button className="workspace-switch"><span className="workspace-avatar">{initials(user.workspace?.name ?? "AtlasIQ")}</span><span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b><small>Business account</small></span><ChevronDown size={14} /></button>
-      <p className="nav-caption">WORKSPACE</p><nav className="main-nav">{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? "active" : ""} onClick={() => { setView(id); setMenuOpen(false); }}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === "assistant" && <span className="nav-spark"><Sparkles size={12} /></span>}</button>)}</nav>
+      <p className="nav-caption">WORKSPACE</p><nav className="main-nav">{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? "active" : ""} onClick={() => { setView(id); setShowTrash(false); setMenuOpen(false); }}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === "assistant" && <span className="nav-spark"><Sparkles size={12} /></span>}</button>)}</nav>
       <div className="sidebar-bottom"><div className="help-card"><span className="help-icon"><CircleHelp size={16} /></span><div><b>Need a hand?</b><small>Explore your workspace</small></div><ArrowRight size={14} /></div><div className="sidebar-profile"><span className="profile-avatar">{initials(user.name)}</span><span className="profile-meta"><b>{user.name}</b><small>{roleLabels[user.role]}</small></span><button className="profile-menu" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button></div></div>
     </aside>
     {menuOpen && <button className="mobile-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
@@ -891,6 +992,23 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       <div className="content-area">{error && <div className="global-error" role="alert"><CircleHelp size={16} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={15} /></button></div>}{content}</div>
     </main>
     {toast && <div className="toast-message"><Check size={16} />{toast}</div>}
+    {pendingDelete && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDeleteConfirm(); }}>
+      <section className="surface-card detail-modal delete-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title">
+        <div className="modal-header"><div><p className="overline">CONFIRM DELETION</p><h2 id="delete-confirm-title">{pendingDelete.fromTrash ? "Delete permanently?" : pendingDelete.items.length === 1 ? `Delete “${pendingDelete.items[0].name}”?` : `Delete ${pendingDelete.items.length} datasets?`}</h2></div><button className="icon-quiet" onClick={closeDeleteConfirm} disabled={actionBusy} aria-label="Close"><X size={18} /></button></div>
+        <div className="delete-confirm-body">
+          <p>{pendingDelete.fromTrash
+            ? <>{pendingDelete.items.length === 1 ? <>“<b>{pendingDelete.items[0].name}</b>”</> : <><b>{pendingDelete.items.length} datasets</b></>} will be removed from trash forever. This action cannot be undone.</>
+            : <>Choose how to remove {pendingDelete.items.length === 1 ? <b>{pendingDelete.items[0].name}</b> : <b>{pendingDelete.items.length} selected datasets</b>} from this workspace.</>}</p>
+          {pendingDelete.items.length > 1 && <ul className="delete-confirm-items">{pendingDelete.items.slice(0, 5).map((item) => <li key={item.id}>{item.name}</li>)}{pendingDelete.items.length > 5 && <li>and {pendingDelete.items.length - 5} more</li>}</ul>}
+          {!pendingDelete.fromTrash && <p className="delete-confirm-hint"><Trash2 size={14} /><span><b>Move to trash</b> keeps the data restorable from Trash. <b>Delete permanently</b> removes it immediately — this cannot be undone.</span></p>}
+        </div>
+        <div className="delete-confirm-actions">
+          <button className="button button-light" onClick={closeDeleteConfirm} disabled={actionBusy}>Cancel</button>
+          {!pendingDelete.fromTrash && <button className="button button-light" onClick={() => performDelete(pendingDelete.items, false, false)} disabled={actionBusy}><Trash2 size={15} /> Move to trash</button>}
+          <button className="button button-danger" onClick={() => performDelete(pendingDelete.items, true, pendingDelete.fromTrash)} disabled={actionBusy}>{actionBusy ? <span className="spinner" /> : <Trash2 size={15} />} Delete permanently</button>
+        </div>
+      </section>
+    </div>}
     {uploadReview && <UploadReview items={uploadReview} busy={actionBusy} onCancel={() => setUploadReview(null)} onImport={importUploads} />}
     {inspect && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setInspect(null); }}>
       <section className="surface-card detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title">

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { once } from "node:events";
+import { PassThrough } from "node:stream";
 
 import * as XLSX from "@e965/xlsx";
 import { tableFromArrays, tableToIPC } from "apache-arrow";
@@ -8,7 +9,7 @@ import { PDFDocument } from "pdfkit";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import yazl from "yazl";
 
-import { parseUpload } from "../lib/ingestion.mjs";
+import { parseUpload, readMultipartUpload } from "../lib/ingestion.mjs";
 import { profileRows } from "../lib/analytics.mjs";
 import { generateRoleInsights } from "../lib/insights.mjs";
 
@@ -107,6 +108,46 @@ await assert.rejects(
   parseUpload({ filename: "large.csv", bytes: utf8(`id\n${"1\n".repeat(25_001)}`) }),
   (error) => error.code === "ROW_LIMIT_EXCEEDED",
 );
+
+const boundary = "atlas-size-limit";
+const multipartPart = (filename, contents) => Buffer.concat([
+  utf8(`--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${filename}"\r\nContent-Type: text/csv\r\n\r\n`),
+  contents,
+  utf8("\r\n"),
+]);
+const assertMultipartRejected = async (body, maxBytes, code) => {
+  const request = new PassThrough();
+  request.headers = { "content-type": `multipart/form-data; boundary=${boundary}` };
+  const upload = assert.rejects(
+    readMultipartUpload(request, maxBytes),
+    (error) => error.code === code && error.status === 413,
+  );
+  for (let offset = 0; offset < body.length; offset += 64 * 1024) {
+    request.write(body.subarray(offset, offset + 64 * 1024));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  request.end();
+  await upload;
+};
+const multipartEnd = utf8(`--${boundary}--\r\n`);
+await assertMultipartRejected(Buffer.concat([
+  multipartPart("too-large.csv", Buffer.alloc(1_000_001, 97)),
+  multipartEnd,
+]), 1_000_000, "UPLOAD_TOO_LARGE");
+await assertMultipartRejected(Buffer.concat([
+  multipartPart("first.csv", Buffer.alloc(800_000, 97)),
+  multipartPart("second.csv", Buffer.alloc(800_000, 97)),
+  multipartEnd,
+]), 1_000_000, "PAYLOAD_TOO_LARGE");
+const manyFilesRequest = new PassThrough();
+manyFilesRequest.headers = { "content-type": `multipart/form-data; boundary=${boundary}` };
+const manyFilesBody = Buffer.concat([
+  ...Array.from({ length: 30 }, (_, index) => multipartPart(`file-${index}.csv`, utf8(`id,value\n${index},${index}\n`))),
+  multipartEnd,
+]);
+const manyFilesUpload = readMultipartUpload(manyFilesRequest, 1_000_000);
+manyFilesRequest.end(manyFilesBody);
+assert.equal((await manyFilesUpload).files.length, 30);
 
 const profile = profileRows(["user_id", "created_at", "amount", "description"], [
   { user_id: "u1", created_at: "2026-01-02T03:04:00Z", amount: "10", description: "A few words." },

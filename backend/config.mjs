@@ -18,8 +18,8 @@ export const CONFIG = {
   HOST: process.env.HOST ?? "127.0.0.1",
   SESSION_SECRET: process.env.SESSION_SECRET ?? crypto.randomBytes(32).toString("hex"),
   SESSION_TTL_MS: 8 * 60 * 60 * 1000,
-  REMEMBER_SESSION_TTL_MS: 30 * 24 * 60 * 60 * 1000,
-  MAX_BODY_BYTES: 12 * 1024 * 1024, // 12 MB
+  REMEMBER_SESSION_TTL_MS: 30 * 24 * 60 * 1000,
+  MAX_BODY_BYTES: 100 * 1024 * 1024, // 100 MB
   MAX_SQL_LIMIT: 500,
   MAX_SAMPLE_ROWS: 100,
   SUPABASE_URL: process.env.SUPABASE_URL ?? "",
@@ -36,7 +36,6 @@ if (Boolean(CONFIG.SUPABASE_URL) !== Boolean(CONFIG.SUPABASE_SERVICE_ROLE_KEY)) 
 if (CONFIG.SUPABASE_URL && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(CONFIG.SUPABASE_URL)) {
   throw new Error("SUPABASE_URL must be the HTTPS project URL from Supabase API settings.");
 }
-
 if (process.env.NODE_ENV === "production" && (process.env.SESSION_SECRET ?? "").length < 32) {
   throw new Error("SESSION_SECRET must contain at least 32 characters in production.");
 }
@@ -69,6 +68,7 @@ export const ROLE_CAPABILITIES = {
     "dataset:upload",
     "dataset:combine",
     "dataset:delete",
+    "dataset:restore",
     "sql:execute",
     "insights:generate",
     "insights:read",
@@ -82,6 +82,7 @@ export const ROLE_CAPABILITIES = {
     "dataset:read",
     "dataset:upload",
     "dataset:combine",
+    "dataset:delete",
     "sql:execute",
     "insights:generate",
     "insights:read",

@@ -204,6 +204,7 @@ try {
     });
     assert.equal(analyst.status, 201);
     assert.equal(analyst.json.user.role, "analyst");
+    assert.ok(analyst.json.user.capabilities.includes("dataset:delete"));
     analystCookie = cookieOf(analyst);
     analystUserId = analyst.json.user.id;
 
@@ -420,6 +421,120 @@ try {
     const relations = await req("/api/datasets/relationships", { cookie: analystCookie });
     assert.equal(relations.status, 200);
     assert.ok(relations.json.relationships.some((relation) => relation.left_key === "id" && relation.right_key === "id"));
+  });
+
+  await test("Accepts repeated same-name and different dataset uploads without a cumulative count cap", async () => {
+    const uploads = [];
+    for (const filename of ["repeat.csv", "repeat.csv", "another.csv"]) {
+      uploads.push(await multipart("/api/datasets/upload", analystCookie, {}, {
+        filename,
+        mimeType: "text/csv",
+        content: "id,value\n1,10\n",
+      }));
+    }
+    assert.deepEqual(uploads.map((upload) => upload.status), [201, 201, 201]);
+    const ids = uploads.map((upload) => upload.json.dataset.id);
+    assert.equal(new Set(ids).size, ids.length);
+    const catalog = await req("/api/datasets", { cookie: analystCookie });
+    for (const id of ids) assert.ok(catalog.json.datasets.some((dataset) => dataset.id === id));
+  });
+
+  await test("Dataset deletion supports soft delete, restore, and permanent removal", async () => {
+    const upload = await req("/api/datasets/upload", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { filename: "deletable.csv", content: "id,label\n1,alpha\n2,beta\n" },
+    });
+    assert.equal(upload.status, 201);
+    const datasetId = upload.json.dataset.id;
+
+    assert.equal((await req(`/api/datasets/${datasetId}`, { method: "DELETE", cookie: stakeholderCookie })).status, 403);
+
+    const analystUpload = await req("/api/datasets/upload", {
+      method: "POST",
+      cookie: analystCookie,
+      body: { filename: "analyst-deletable.csv", content: "id,label\n1,alpha\n" },
+    });
+    assert.equal(analystUpload.status, 201);
+    const analystDatasetId = analystUpload.json.dataset.id;
+    const analystDelete = await req(`/api/datasets/${analystDatasetId}`, { method: "DELETE", cookie: analystCookie });
+    assert.equal(analystDelete.status, 200);
+    assert.equal(analystDelete.json.trashed, true);
+    const analystPurge = await req(`/api/datasets/trash/${analystDatasetId}`, { method: "DELETE", cookie: analystCookie });
+    assert.equal(analystPurge.status, 200);
+    assert.equal(analystPurge.json.permanent, true);
+
+    // Soft delete moves the dataset to trash instead of destroying it.
+    const softDelete = await req(`/api/datasets/${datasetId}`, { method: "DELETE", cookie: adminCookie });
+    assert.equal(softDelete.status, 200);
+    assert.equal(softDelete.json.trashed, true);
+    assert.equal(softDelete.json.permanent, false);
+    assert.equal((await req(`/api/datasets/${datasetId}`, { cookie: adminCookie })).status, 404);
+    const listed = await req("/api/datasets", { cookie: adminCookie });
+    assert.equal(listed.json.datasets.some((entry) => entry.id === datasetId), false);
+
+    const trashList = await req("/api/datasets/trash", { cookie: adminCookie });
+    assert.equal(trashList.status, 200);
+    const trashedEntry = trashList.json.datasets.find((entry) => entry.id === datasetId);
+    assert.ok(trashedEntry, "Trashed dataset is listed");
+    assert.equal(trashedEntry.name, "deletable.csv");
+    assert.equal(trashedEntry.row_count, 2);
+    assert.ok(trashedEntry.trashed_at);
+    assert.equal(trashedEntry.deleted_by, "owner@northstar.test");
+
+    // Trash is scoped to the owning workspace.
+    const outsider = await req("/api/auth/register", {
+      method: "POST",
+      body: { name: "Outsider Owner", email: "outsider@northstar.test", password: "OutsiderSecure123!", workspace_name: "Outsider Workspace" },
+    });
+    const outsiderCookie = cookieOf(outsider);
+    assert.deepEqual((await req("/api/datasets/trash", { cookie: outsiderCookie })).json.datasets, []);
+    assert.equal((await req(`/api/datasets/${datasetId}/restore`, { method: "POST", cookie: outsiderCookie })).status, 404);
+    assert.equal((await req(`/api/datasets/trash/${datasetId}`, { method: "DELETE", cookie: outsiderCookie })).status, 404);
+
+    // Analysts can read and purge workspace trash, but cannot restore datasets.
+    const analystTrash = await req("/api/datasets/trash", { cookie: analystCookie });
+    assert.equal(analystTrash.status, 200);
+    assert.ok(analystTrash.json.datasets.some((entry) => entry.id === datasetId));
+    assert.equal((await req(`/api/datasets/${datasetId}/restore`, { method: "POST", cookie: analystCookie })).status, 403);
+
+    // Restore returns the dataset to the catalog with its data intact.
+    const restore = await req(`/api/datasets/${datasetId}/restore`, { method: "POST", cookie: adminCookie });
+    assert.equal(restore.status, 200);
+    assert.equal(restore.json.dataset.name, "deletable.csv");
+    assert.equal(restore.json.dataset.row_count, 2);
+    const afterRestore = await req(`/api/datasets/${datasetId}`, { cookie: adminCookie });
+    assert.equal(afterRestore.status, 200);
+    assert.equal(afterRestore.json.dataset.row_count, 2);
+    assert.equal((await req("/api/datasets/trash", { cookie: adminCookie })).json.datasets.some((entry) => entry.id === datasetId), false);
+    assert.equal((await req(`/api/datasets/${datasetId}/restore`, { method: "POST", cookie: adminCookie })).status, 404);
+
+    // Hard delete straight from the catalog skips trash entirely.
+    const hardDelete = await req(`/api/datasets/${datasetId}?permanent=1`, { method: "DELETE", cookie: adminCookie });
+    assert.equal(hardDelete.status, 200);
+    assert.equal(hardDelete.json.permanent, true);
+    assert.equal((await req("/api/datasets/trash", { cookie: adminCookie })).json.datasets.some((entry) => entry.id === datasetId), false);
+    assert.equal((await req(`/api/datasets/${datasetId}`, { cookie: adminCookie })).status, 404);
+
+    // Purging from trash removes the item permanently.
+    const second = await req("/api/datasets/upload", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { filename: "purge_me.csv", content: "id,value\n1,10\n" },
+    });
+    assert.equal(second.status, 201);
+    assert.equal((await req(`/api/datasets/${second.json.dataset.id}`, { method: "DELETE", cookie: adminCookie })).status, 200);
+    const purge = await req(`/api/datasets/trash/${second.json.dataset.id}`, { method: "DELETE", cookie: adminCookie });
+    assert.equal(purge.status, 200);
+    assert.equal(purge.json.permanent, true);
+    assert.equal((await req("/api/datasets/trash", { cookie: adminCookie })).json.datasets.some((entry) => entry.id === second.json.dataset.id), false);
+    assert.equal((await req(`/api/datasets/${second.json.dataset.id}/restore`, { method: "POST", cookie: adminCookie })).status, 404);
+
+    // Every deletion stage is recorded in the append-only audit trail.
+    const audit = await req("/api/audit", { cookie: adminCookie });
+    assert.ok(audit.json.events.some((event) => event.action === "dataset.soft_deleted" && event.entity_id === datasetId));
+    assert.ok(audit.json.events.some((event) => event.action === "dataset.restored" && event.entity_id === datasetId));
+    assert.ok(audit.json.events.some((event) => event.action === "dataset.permanently_deleted" && event.entity_id === datasetId));
   });
 
   await test("Admins manage workspace roles and CSV exports neutralize formulas", async () => {
