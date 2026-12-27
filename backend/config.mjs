@@ -1,0 +1,96 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.env");
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, "utf8").split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!match || match[2].startsWith("#") || process.env[match[1]] !== undefined) continue;
+    const value = match[2].replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, (_all, doubleQuoted, singleQuoted) => doubleQuoted ?? singleQuoted ?? "");
+    process.env[match[1]] = value;
+  }
+}
+
+export const CONFIG = {
+  PORT: Number(process.env.PORT ?? 3000),
+  HOST: process.env.HOST ?? "127.0.0.1",
+  SESSION_SECRET: process.env.SESSION_SECRET ?? crypto.randomBytes(32).toString("hex"),
+  SESSION_TTL_MS: 8 * 60 * 60 * 1000,
+  REMEMBER_SESSION_TTL_MS: 30 * 24 * 60 * 60 * 1000,
+  MAX_BODY_BYTES: 12 * 1024 * 1024, // 12 MB
+  MAX_SQL_LIMIT: 500,
+  MAX_SAMPLE_ROWS: 100,
+  SUPABASE_URL: process.env.SUPABASE_URL ?? "",
+  SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "",
+  GEMINI_MODEL: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
+  AI_TIMEOUT_MS: 20_000,
+};
+
+if (Boolean(CONFIG.SUPABASE_URL) !== Boolean(CONFIG.SUPABASE_SERVICE_ROLE_KEY)) {
+  throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured together.");
+}
+if (CONFIG.SUPABASE_URL && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(CONFIG.SUPABASE_URL)) {
+  throw new Error("SUPABASE_URL must be the HTTPS project URL from Supabase API settings.");
+}
+
+if (process.env.NODE_ENV === "production" && (process.env.SESSION_SECRET ?? "").length < 32) {
+  throw new Error("SESSION_SECRET must contain at least 32 characters in production.");
+}
+
+export const ROLES = ["admin", "analyst", "stakeholder"];
+
+export const ROLE_META = {
+  admin: {
+    label: "Admin",
+    tagline: "Workspace governance, access controls, and full analytical oversight",
+    accent: "#dc2626",
+  },
+  analyst: {
+    label: "Analyst",
+    tagline: "Advanced analysis, data quality, SQL, and stakeholder-ready reports",
+    accent: "#2563eb",
+  },
+  stakeholder: {
+    label: "Stakeholder",
+    tagline: "Published analysis, clear business context, and grounded answers",
+    accent: "#0f766e",
+  },
+};
+
+export const ROLE_CAPABILITIES = {
+  admin: new Set([
+    "users:manage",
+    "audit:read",
+    "dataset:read",
+    "dataset:upload",
+    "dataset:combine",
+    "dataset:delete",
+    "sql:execute",
+    "insights:generate",
+    "insights:read",
+    "report:generate",
+    "report:read",
+    "export:csv",
+    "assistant:ask",
+  ]),
+  analyst: new Set([
+    "dataset:read",
+    "dataset:upload",
+    "dataset:combine",
+    "sql:execute",
+    "insights:generate",
+    "insights:read",
+    "report:generate",
+    "report:read",
+    "export:csv",
+    "assistant:ask",
+  ]),
+  stakeholder: new Set([
+    "insights:read",
+    "report:read",
+    "assistant:ask",
+  ]),
+};

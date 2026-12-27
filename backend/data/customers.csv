@@ -1,0 +1,11 @@
+customer_id,customer_name,segment,region,signup_date
+CUST-001,Apex Tech LLC,Enterprise,North,2024-03-11
+CUST-002,Harbor Goods,SMB,East,2024-05-22
+CUST-003,Vertex Studio,Enterprise,West,2024-08-04
+CUST-004,Cedar Retail,SMB,South,2024-11-19
+CUST-005,Solstice Labs,Mid-Market,North,2025-01-08
+CUST-006,Beacon Supply,SMB,East,2025-03-14
+CUST-007,Orion Health,Enterprise,West,2025-06-30
+CUST-008,Lumen Works,Mid-Market,South,2025-08-12
+CUST-009,Pinnacle Co,SMB,North,2025-10-05
+CUST-010,Kestrel Media,Mid-Market,East,2026-01-17
