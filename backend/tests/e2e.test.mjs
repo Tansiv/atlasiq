@@ -93,6 +93,13 @@ try {
     assert.equal((await req("/api/datasets")).status, 401);
     assert.equal((await req("/api/reports")).status, 401);
     assert.equal((await req("/api/auth/login", { method: "POST", csrf: false, body: { email: "x", password: "y" } })).status, 403);
+    const oversized = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "X-Requested-With": "AtlasIQ", "Content-Type": "application/json" },
+      body: JSON.stringify({ payload: "x".repeat(12 * 1024 * 1024) }),
+    });
+    assert.equal(oversized.status, 413);
+    assert.equal((await oversized.json()).error.code, "PAYLOAD_TOO_LARGE");
   });
 
   await test("Starts without demo accounts or datasets and creates a real workspace", async () => {

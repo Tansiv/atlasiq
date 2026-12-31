@@ -19,7 +19,10 @@ export const CONFIG = {
   SESSION_SECRET: process.env.SESSION_SECRET ?? crypto.randomBytes(32).toString("hex"),
   SESSION_TTL_MS: 8 * 60 * 60 * 1000,
   REMEMBER_SESSION_TTL_MS: 30 * 24 * 60 * 1000,
-  MAX_BODY_BYTES: 100 * 1024 * 1024, // 100 MB
+  // Keep the direct API limit aligned with the reverse proxy and multipart
+  // upload contract. A single request may contain multiple files, but the
+  // complete request remains bounded to 12 MiB.
+  MAX_BODY_BYTES: 12 * 1024 * 1024,
   MAX_SQL_LIMIT: 500,
   MAX_SAMPLE_ROWS: 100,
   SUPABASE_URL: process.env.SUPABASE_URL ?? "",

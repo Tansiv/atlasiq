@@ -284,16 +284,23 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
+    let rejected = false;
     req.on("data", (chunk) => {
+      if (rejected) return;
       size += chunk.length;
       if (size > CONFIG.MAX_BODY_BYTES) {
-        reject({ status: 413, code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds 12 MB limit." });
-        req.destroy();
+        rejected = true;
+        chunks.length = 0;
+        // Drain the request instead of destroying the socket so the caller can
+        // receive a structured response and keep-alive connections stay usable.
+        reject({ status: 413, code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds the 12 MiB limit." });
+        req.resume();
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (rejected) return;
       try {
         const text = Buffer.concat(chunks).toString("utf8");
         resolve(text ? JSON.parse(text) : {});
@@ -301,7 +308,9 @@ function readJsonBody(req) {
         reject({ status: 400, code: "INVALID_JSON", message: "Malformed JSON request body." });
       }
     });
-    req.on("error", () => reject({ status: 400, code: "STREAM_ERROR", message: "Failed reading request body." }));
+    req.on("error", () => {
+      if (!rejected) reject({ status: 400, code: "STREAM_ERROR", message: "Failed reading request body." });
+    });
   });
 }
 
