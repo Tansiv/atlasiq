@@ -29,6 +29,10 @@ The analytics are useful for operational exploration and reporting. They are not
 
 The person who registers a workspace becomes its first Admin. Additional users join through single-use invitations. Roles and tenant scope are checked on the API; hiding a control in the UI is not the authorization boundary.
 
+### Portal workflows
+
+Each session receives a server-defined portal contract through `/api/auth/me`. The contract selects the default view, permitted navigation, and role workflow cues. The browser uses that contract for route guards and conditional controls, while every API mutation and read still calls the server capability guard. Admins work from the control center and audit trail, Analysts use the data-quality and query workbench to publish briefs, and Stakeholders receive a reports-and-questions briefing view.
+
 ## Architecture
 
 ```text
@@ -83,11 +87,12 @@ Copy `.env.example` to `.env` for local configuration. The API reads these value
 | `SESSION_SECRET` | Production | Session signing secret; production requires at least 32 characters. |
 | `SUPABASE_URL` | No | HTTPS Supabase project URL. Set together with the service role key. |
 | `SUPABASE_SERVICE_ROLE_KEY` | No | Server-only Supabase credential. Never expose it to frontend code. |
+| `PERSISTENCE_REQUIRED` | No | Set `true` to fail startup when configured Supabase state cannot be loaded. Production defaults to required. Set `false` only for local degraded-memory development. |
 | `GEMINI_API_KEY` | No | Enables Gemini-assisted answers. |
 | `GEMINI_MODEL` | No | Gemini answer model; defaults to `gemini-2.5-flash`. |
 | `GEMINI_EMBEDDING_MODEL` | No | Gemini embedding model; defaults to `gemini-embedding-001`. |
 
-To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_state_store.sql` in the project. The separate `20261225000000_workspace_security.sql` migration is a schema foundation and is not connected to the current Node authentication flow. Without Supabase settings the API starts with empty in-memory state; restarting it clears accounts, sessions, and data.
+To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_state_store.sql` in the project. The separate `20261225000000_workspace_security.sql` migration is a schema foundation and is not connected to the current Node authentication flow. Without Supabase settings the API starts with empty in-memory state. When Supabase is configured, `/health` reports `supabase-ready` or `supabase-unavailable` and includes a persistence status. Production startup requires persistence by default. Local development can set `PERSISTENCE_REQUIRED=false` to keep the API available in degraded memory mode during an outage.
 
 ## Security practices
 

@@ -16,6 +16,10 @@ globalThis.fetch = async (input, init) => {
     if (generationAttempts === 1) return new Response("retry", { status: 503 });
 
     const request = JSON.parse(init.body);
+    const roleGuidance = request.systemInstruction?.parts?.map((part) => part.text ?? "").join(" ") ?? "";
+    if (!roleGuidance.includes("workspace Admin")) {
+      return Response.json({ error: "Missing session-role guidance." }, { status: 400 });
+    }
     const prompt = JSON.parse(request.contents[0].parts[0].text);
     const context = prompt.evidence.knowledge_context[0];
     return Response.json({

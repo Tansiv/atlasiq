@@ -27,6 +27,8 @@ export const CONFIG = {
   MAX_SAMPLE_ROWS: 100,
   SUPABASE_URL: process.env.SUPABASE_URL ?? "",
   SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+  PERSISTENCE_REQUIRED: String(process.env.PERSISTENCE_REQUIRED ?? "").toLowerCase() === "true"
+    || process.env.NODE_ENV === "production",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "",
   GEMINI_MODEL: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
   GEMINI_EMBEDDING_MODEL: process.env.GEMINI_EMBEDDING_MODEL ?? "gemini-embedding-001",
@@ -63,6 +65,28 @@ export const ROLE_META = {
     label: "Stakeholder",
     tagline: "Published analysis, clear business context, and grounded answers",
     accent: "#60a5fa",
+  },
+};
+
+// The portal contract is intentionally kept server-side so a client cannot
+// broaden its own navigation or workflow by editing local configuration.
+// Capabilities remain the authorization boundary. These values describe the
+// default experience that the frontend can render after /api/auth/me.
+export const ROLE_PORTAL = {
+  admin: {
+    default_view: "overview",
+    navigation: ["overview", "catalog", "sql", "reports", "assistant", "team", "audit"],
+    workflows: ["govern_access", "monitor_workspace", "review_audit"],
+  },
+  analyst: {
+    default_view: "overview",
+    navigation: ["overview", "catalog", "sql", "reports", "assistant"],
+    workflows: ["prepare_data", "validate_metrics", "publish_report"],
+  },
+  stakeholder: {
+    default_view: "overview",
+    navigation: ["overview", "reports", "assistant"],
+    workflows: ["read_brief", "ask_question", "share_decision_context"],
   },
 };
 

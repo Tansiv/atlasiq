@@ -1,20 +1,26 @@
-import { FormEvent, PointerEvent as ReactPointerEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3, Bell, Bot, Check,
   ChevronDown, ChevronRight, CircleHelp, Database, Download, FileBarChart2,
   Eye, EyeOff, FileClock, FilePlus2, Gauge, KeyRound, LayoutDashboard, LockKeyhole,
   FileText, LogOut, Menu, MessageSquareText, Moon, MoreHorizontal, Plus, Search, Send,
   Settings2, ShieldCheck, Sparkles, Table2, Upload, Users, X, Trash2, ArchiveRestore,
-  Sun,
+  Sun, UserCircle,
 } from "lucide-react";
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
 } from "recharts";
 import "@fontsource-variable/manrope";
 import "./styles.css";
 
 type Role = "admin" | "analyst" | "stakeholder";
+type ViewId = "overview" | "catalog" | "sql" | "reports" | "assistant" | "team" | "audit" | "profile";
+type PortalContract = {
+  default_view: ViewId;
+  navigation: ViewId[];
+  workflows: string[];
+};
 type User = {
   id: string;
   email: string;
@@ -24,6 +30,8 @@ type User = {
   capabilities: string[];
   workspace_id: string;
   workspace: { id: string; name: string } | null;
+  created_at?: string;
+  portal?: PortalContract;
 };
 type Dataset = {
   id: string;
@@ -99,10 +107,14 @@ type Insight = {
 };
 type Report = {
   id: string;
+  version?: number;
+  status?: "published" | "archived";
   title: string;
   author_email: string;
   author_role: Role;
   evidence_id: string;
+  dataset_sha256?: string;
+  published_at?: string;
   dataset_name: string;
   markdown: string;
   created_at: string;
@@ -112,6 +124,8 @@ type TeamMember = Pick<User, "id" | "name" | "email" | "role">;
 type AuditEvent = { id: string; ts: string; actor_email: string; actor_role: string; action: string; entity_id: string; status: string };
 type ChatMessage = { role: "user" | "assistant"; text: string; mode?: string; evidence?: string };
 type KnowledgeDocument = { id: string; title: string; source: string; created_at: string; chunk_count: number };
+type DatasetSortKey = "name" | "format" | "row_count" | "column_count" | "quality" | "created_at";
+type SortDirection = "asc" | "desc";
 
 class ApiResponseError extends Error {
   readonly status: number;
@@ -147,10 +161,7 @@ async function optionalApi<T>(url: string, fallback: T): Promise<T> {
   try {
     return await api<T>(url);
   } catch (reason) {
-    if (reason instanceof ApiResponseError && reason.status === 404) {
-      console.warn(`Optional workspace endpoint is unavailable: ${url}`);
-      return fallback;
-    }
+    if (reason instanceof ApiResponseError && reason.status === 404) return fallback;
     throw reason;
   }
 }
@@ -165,6 +176,7 @@ const navItems = {
     { id: "assistant", label: "AI analyst", icon: Sparkles },
     { id: "team", label: "Team & access", icon: Users },
     { id: "audit", label: "Audit trail", icon: FileClock },
+    { id: "profile", label: "Profile & preferences", icon: UserCircle },
   ],
   analyst: [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -172,11 +184,13 @@ const navItems = {
     { id: "sql", label: "Query studio", icon: Table2 },
     { id: "reports", label: "Reports", icon: FileBarChart2 },
     { id: "assistant", label: "AI analyst", icon: Sparkles },
+    { id: "profile", label: "Profile & preferences", icon: UserCircle },
   ],
   stakeholder: [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "reports", label: "Shared reports", icon: FileBarChart2 },
     { id: "assistant", label: "Ask AtlasIQ", icon: MessageSquareText },
+    { id: "profile", label: "Profile & preferences", icon: UserCircle },
   ],
 } satisfies Record<Role, { id: string; label: string; icon: typeof LayoutDashboard }[]>;
 
@@ -184,6 +198,55 @@ const roleDescription: Record<Role, string> = {
   admin: "A clear view of your business, workspace health, and what needs attention.",
   analyst: "Explore trusted metrics, validate trends, and turn findings into a story.",
   stakeholder: "The latest verified analysis, written for confident decisions.",
+};
+const assistantExperience: Record<Role, {
+  eyebrow: string;
+  heading: string;
+  lede: string;
+  title: string;
+  subhead: string;
+  welcome: string;
+  scope: string;
+  suggestions: [string, string, string];
+  placeholder: string;
+  busy: string;
+}> = {
+  admin: {
+    eyebrow: "WORKSPACE OVERSIGHT",
+    heading: "Workspace assistant",
+    lede: "Review workspace health, access posture, and verified business signals.",
+    title: "Workspace advisor",
+    subhead: "Admin view · workspace-scoped evidence",
+    welcome: "I can help review workspace health, access signals, and published analysis. I use verified evidence and will call out when it does not support a conclusion.",
+    scope: "workspace insights and published reports",
+    suggestions: ["What should I review in the workspace?", "Summarize access and security signals.", "How is the workspace data performing?"],
+    placeholder: "Ask about workspace health, access, or reports…",
+    busy: "Reviewing workspace evidence",
+  },
+  analyst: {
+    eyebrow: "DATA VALIDATION",
+    heading: "Analysis assistant",
+    lede: "Investigate quality checks, trends, outliers, and join readiness.",
+    title: "Analysis partner",
+    subhead: "Analyst view · verified metrics and validation detail",
+    welcome: "I can help validate metrics, interpret quality checks, and explore evidence-backed trends. I do not execute SQL or change your data from this conversation.",
+    scope: "profiled metrics, validation checks, and report evidence",
+    suggestions: ["Which quality checks need attention?", "What outlier evidence is available?", "Which category leads by this metric?"],
+    placeholder: "Ask about data quality, trends, or evidence…",
+    busy: "Checking analysis evidence",
+  },
+  stakeholder: {
+    eyebrow: "REPORTS & DECISIONS",
+    heading: "Ask AtlasIQ",
+    lede: "Get clear explanations of shared findings and their decision context.",
+    title: "Decision assistant",
+    subhead: "Stakeholder view · plain-language, cited findings",
+    welcome: "I can explain shared findings in plain language, clarify what a metric means, and point out evidence limits. I cannot change data or workspace settings.",
+    scope: "shared reports and verified summaries",
+    suggestions: ["Summarize the latest shared findings.", "What does the leading category tell us?", "What evidence or caveats support this result?"],
+    placeholder: "Ask about shared findings or reports…",
+    busy: "Checking shared evidence",
+  },
 };
 const fmt = new Intl.NumberFormat("en-US");
 const money = (value: string | number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(Number(value) || 0);
@@ -195,7 +258,20 @@ const compactMetric = (value: number, currency: boolean) => {
   return currency ? money(value) : fmt.format(value);
 };
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
-const can = (user: User, capability: string) => user.role === "admin" || user.capabilities.includes(capability);
+const can = (user: User, capability: string) => user.capabilities.includes(capability);
+const viewCapabilities: Partial<Record<ViewId, string>> = {
+  catalog: "dataset:read",
+  sql: "sql:execute",
+  reports: "report:read",
+  assistant: "assistant:ask",
+  team: "users:manage",
+  audit: "audit:read",
+};
+const canView = (user: User, view: ViewId) => !viewCapabilities[view] || can(user, viewCapabilities[view]!);
+const roleView = (view: string): ViewId => {
+  const candidate = view as ViewId;
+  return ["overview", "catalog", "sql", "reports", "assistant", "team", "audit", "profile"].includes(candidate) ? candidate : "overview";
+};
 type Theme = "light" | "dark";
 
 function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
@@ -264,19 +340,9 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
       setBusy(false);
     }
   }
-  function moveAtmosphere(event: ReactPointerEvent<HTMLElement>) {
-    if (event.pointerType === "touch") return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.style.setProperty("--pointer-x", `${((event.clientX - bounds.left) / bounds.width) * 100}%`);
-    event.currentTarget.style.setProperty("--pointer-y", `${((event.clientY - bounds.top) / bounds.height) * 100}%`);
-  }
   const activeFeature = features[slide];
   const FeatureIcon = activeFeature.icon;
-  return <main className="auth-page" onPointerMove={moveAtmosphere} onPointerLeave={(event) => {
-    event.currentTarget.style.setProperty("--pointer-x", "50%");
-    event.currentTarget.style.setProperty("--pointer-y", "50%");
-  }}>
-    <div className="auth-atmosphere" aria-hidden="true"><span className="auth-pointer-glow" /></div>
+  return <main className="auth-page">
     <section className="auth-form-panel" aria-label="Account access">
       <div className="auth-brand"><Brand /><div className="auth-brand-tools"><span className="auth-brand-label"><i /> PRIVATE WORKSPACE</span><ThemeToggle theme={theme} onToggle={onToggleTheme} /></div></div>
       <div className="auth-form-wrap" key={mode}>
@@ -307,15 +373,12 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
       <p className="auth-legal">AtlasIQ · Decision intelligence for your team</p>
     </section>
     <aside className="auth-showcase" aria-label="AtlasIQ product features">
-      <div className="showcase-aurora" aria-hidden="true" />
       <div className="showcase-top"><span className="showcase-brand"><span className="showcase-mark"><Activity size={17} /></span> BUILT FOR BETTER DECISIONS</span><span className="showcase-live"><i /> YOUR WORKSPACE</span></div>
       <div className="showcase-content" aria-live="polite" aria-atomic="true">
         <div className="showcase-visual" key={`visual-${slide}`}>
           <div className="visual-window"><div className="visual-window-top"><span><i /><i /><i /></span><small>workspace overview</small><span className="visual-window-action"><ArrowUpRight size={14} /></span></div>
             {slide === 0 ? <div className="visual-dashboard"><span className="visual-empty-icon"><Database size={23} /></span><b>Your data, your insights</b><span>Add a dataset to get started.</span></div> : slide === 1 ? <div className="visual-quality"><div className="quality-ring"><div><ShieldCheck size={21} /><small>YOUR DATA</small></div></div><div className="quality-lines"><span><i /> Completeness <b>Checked on upload</b></span><span><i /> Validity <b>Checked on upload</b></span><span><i /> Uniqueness <b>Checked on upload</b></span></div><div className="quality-caption"><ShieldCheck size={15} /> Checks run on your workspace data</div></div> : <div className="visual-report"><div className="report-preview-icon"><FileBarChart2 size={21} /></div><span className="report-preview-label">YOUR WORKSPACE</span><b>Reports built from verified analysis</b><p>Publish findings after analyzing your own data.</p><div className="report-preview-divider" /></div>}
           </div>
-          <span className="floating-chip chip-evidence"><ShieldCheck size={14} /> Evidence linked</span>
-          <span className="floating-chip chip-growth"><span className="chip-spark">↗</span> Clearer decisions</span>
         </div>
         <div className="showcase-copy" key={`copy-${slide}`}><p>{activeFeature.eyebrow}</p><h2>{activeFeature.title}</h2><span>{activeFeature.body}</span></div>
       </div>
@@ -348,10 +411,78 @@ function EdaCards({ exploratory, metricLabel, formatMetric }: {
   </section>;
 }
 
+function RoleCommandCenter({ user, insight, reports, datasets, onGo, onGenerate, busy }: {
+  user: User;
+  insight: Insight | null;
+  reports: Report[];
+  datasets: Dataset[];
+  onGo: (view: ViewId) => void;
+  onGenerate: () => void;
+  busy: boolean;
+}) {
+  if (user.role === "admin") {
+    return <section className="role-command-center admin-command" aria-labelledby="role-command-title">
+      <div className="role-command-intro"><p className="overline">ADMIN CONTROL CENTER</p><h2 id="role-command-title">Keep the workspace trustworthy.</h2><p>Access, data footprint, and security signals are in one place so you can act before a decision is blocked.</p></div>
+      <div className="role-command-actions">
+        <button className="role-action-card" type="button" onClick={() => onGo("team")}><span className="role-action-icon"><Users size={17} /></span><span><b>Review access</b><small>Manage members and invitations</small></span><ArrowRight size={15} /></button>
+        <button className="role-action-card" type="button" onClick={() => onGo("audit")}><span className="role-action-icon"><FileClock size={17} /></span><span><b>Inspect audit trail</b><small>See blocked and recent actions</small></span><ArrowRight size={15} /></button>
+        <button className="role-action-card" type="button" onClick={() => onGo("catalog")}><span className="role-action-icon"><Database size={17} /></span><span><b>Check data footprint</b><small>{datasets.length} active source{datasets.length === 1 ? "" : "s"}</small></span><ArrowRight size={15} /></button>
+      </div>
+    </section>;
+  }
+
+  if (user.role === "analyst") {
+    const quality = insight?.quality_score.overall ?? 0;
+    return <section className="role-command-center analyst-command" aria-labelledby="role-command-title">
+      <div className="role-command-intro"><p className="overline">ANALYST WORKBENCH</p><h2 id="role-command-title">Turn raw sources into a clear brief.</h2><p>Validate the current source, investigate unusual values, and publish a grounded report when the numbers are ready.</p></div>
+      <div className="role-command-actions">
+        <button className="role-action-card" type="button" onClick={() => onGo("catalog")}><span className="role-action-icon"><ShieldCheck size={17} /></span><span><b>Resolve data quality</b><small>{quality ? `${quality}% health on the active source` : "Choose a source to begin"}</small></span><ArrowRight size={15} /></button>
+        <button className="role-action-card" type="button" onClick={() => onGo("sql")}><span className="role-action-icon"><Table2 size={17} /></span><span><b>Run a read-only query</b><small>Check outliers and repeatable measures</small></span><ArrowRight size={15} /></button>
+        <button className="role-action-card primary" type="button" onClick={onGenerate} disabled={busy || !datasets.length}><span className="role-action-icon"><FilePlus2 size={17} /></span><span><b>{busy ? "Publishing brief…" : "Publish a verified brief"}</b><small>{reports.length ? `${reports.length} brief${reports.length === 1 ? "" : "s"} already shared` : "Start with the active dataset"}</small></span><ArrowRight size={15} /></button>
+      </div>
+    </section>;
+  }
+
+  return <section className="role-command-center stakeholder-command" aria-labelledby="role-command-title">
+    <div className="role-command-intro"><p className="overline">DECISION BRIEFING</p><h2 id="role-command-title">The context you need to move forward.</h2><p>Read the latest verified report, ask a focused follow-up, and carry evidence into the next conversation.</p></div>
+    <div className="role-command-actions">
+      <button className="role-action-card primary" type="button" onClick={() => onGo("reports")}><span className="role-action-icon"><FileBarChart2 size={17} /></span><span><b>Open shared reports</b><small>{reports.length ? `${reports.length} verified brief${reports.length === 1 ? "" : "s"} available` : "No briefs published yet"}</small></span><ArrowRight size={15} /></button>
+      <button className="role-action-card" type="button" onClick={() => onGo("assistant")}><span className="role-action-icon"><MessageSquareText size={17} /></span><span><b>Ask a follow-up</b><small>Answers cite the evidence behind the brief</small></span><ArrowRight size={15} /></button>
+      <div className="role-command-fact"><span className="role-fact-label">CURRENT DATA HEALTH</span><strong>{insight ? `${insight.quality_score.overall}%` : "—"}</strong><small>{insight ? "Automated checks passed" : "Waiting for a published source"}</small></div>
+    </div>
+  </section>;
+}
+
+function RoleVisualizations({ user, insight, datasets, reports }: { user: User; insight: Insight | null; datasets: Dataset[]; reports: Report[] }) {
+  const tooltipStyle = { borderRadius: 8, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" };
+  if (user.role === "admin") {
+    const qualityData = datasets.map((dataset) => ({ name: dataset.name.length > 14 ? `${dataset.name.slice(0, 13)}…` : dataset.name, quality: dataset.quality_score.overall, rows: dataset.row_count }));
+    const roleData = [{ name: "Admin", value: 1, fill: "#2563eb" }, { name: "Analyst", value: Math.max(0, reports.filter((report) => report.author_role === "analyst").length), fill: "#60a5fa" }, { name: "Stakeholder", value: Math.max(0, reports.filter((report) => report.author_role === "stakeholder").length), fill: "#93c5fd" }];
+    return <section className="role-visual-grid" aria-label="Admin governance visualizations">
+      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">DATA GOVERNANCE</p><h2>Source health by dataset</h2></div><span className="tiny-tag">{datasets.length} sources</span></div>{qualityData.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={qualityData} margin={{ top: 8, right: 8, left: -20, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} formatter={(value, name) => [name === "quality" ? `${value}%` : fmt.format(Number(value)), name === "quality" ? "Health" : "Rows"]} /><Bar dataKey="quality" fill="var(--chart-primary)" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">Upload a source to see governance coverage.</div>}</article>
+      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">WORKSPACE OUTPUT</p><h2>Report authorship mix</h2></div><span className="tiny-tag">Published briefs</span></div>{reports.length ? <div className="role-donut"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={roleData} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="78%" paddingAngle={3}><Cell fill="#2563eb" /><Cell fill="#60a5fa" /><Cell fill="#93c5fd" /></Pie><Tooltip contentStyle={tooltipStyle} /></PieChart></ResponsiveContainer><div className="role-legend">{roleData.map((item) => <span key={item.name}><i style={{ background: item.fill }} />{item.name}<b>{item.value}</b></span>)}</div></div> : <div className="role-chart-empty">Published reports will appear here.</div>}</article>
+    </section>;
+  }
+  if (user.role === "analyst") {
+    const histogram = insight?.exploratory?.histogram ?? [];
+    const groups = (insight?.exploratory?.grouped_summary ?? []).slice(0, 6);
+    return <section className="role-visual-grid" aria-label="Analyst analysis visualizations">
+      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">DISTRIBUTION CHECK</p><h2>Where values cluster</h2></div><span className="tiny-tag">{insight?.metric_name ?? "Metric"}</span></div>{histogram.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, left: -20, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} allowDecimals={false} /><Tooltip contentStyle={tooltipStyle} /><Bar dataKey="count" fill="var(--chart-primary)" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">Choose a numeric source to inspect its distribution.</div>}</article>
+      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">SEGMENT COMPARISON</p><h2>Average by group</h2></div><span className="tiny-tag">Mean</span></div>{groups.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={groups} layout="vertical" margin={{ top: 4, right: 10, left: 12, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" horizontal={false} /><XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis type="category" dataKey="label" width={70} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} /><Bar dataKey="mean" fill="#60a5fa" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">A category and numeric field are needed for comparison.</div>}</article>
+    </section>;
+  }
+  const monthly = insight?.charts.monthly_series ?? [];
+  const categories = (insight?.charts.category_series ?? []).slice(0, 5);
+  return <section className="role-visual-grid" aria-label="Stakeholder decision visualizations">
+    <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">DECISION TREND</p><h2>Verified movement over time</h2></div><span className="tiny-tag">Monthly</span></div>{monthly.length > 1 ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={monthly} margin={{ top: 8, right: 8, left: -20, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} /><Area type="monotone" dataKey="value" stroke="var(--chart-primary)" fill="var(--accent-soft)" strokeWidth={2.5} /></AreaChart></ResponsiveContainer></div> : <div className="role-chart-empty">A verified time series will appear after dated records are available.</div>}</article>
+    <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">WHAT DRIVES THE RESULT</p><h2>Leading categories</h2></div><span className="tiny-tag">Top five</span></div>{categories.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categories} layout="vertical" margin={{ top: 4, right: 10, left: 12, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" horizontal={false} /><XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis type="category" dataKey="label" width={80} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} /><Bar dataKey="value" fill="#2563eb" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">Category comparisons will appear when the report has segments.</div>}</article>
+  </section>;
+}
+
 function Overview({ user, insight, reports, datasets, monitorRole, onSelectDataset, onMonitorRoleChange, onGo, onGenerate, busy }: {
   user: User; insight: Insight | null; reports: Report[]; datasets: Dataset[];
   monitorRole: Role; onSelectDataset: (id: string) => void; onMonitorRoleChange: (role: Role) => void;
-  onGo: (view: string) => void;
+  onGo: (view: ViewId) => void;
   onGenerate: () => void; busy: boolean;
 }) {
   const firstMetric = insight?.cards[0];
@@ -374,6 +505,8 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
         {can(user, "report:generate") && <button className="button button-dark" onClick={onGenerate} disabled={busy}><FilePlus2 size={16} />{busy ? "Preparing…" : "New report"}</button>}
       </div>
     </div>
+    <RoleCommandCenter user={user} insight={insight} reports={reports} datasets={datasets} onGo={onGo} onGenerate={onGenerate} busy={busy} />
+    {insight && <RoleVisualizations user={user} insight={insight} datasets={datasets} reports={reports} />}
     {!insight ? <section className="surface-card empty-state dashboard-empty">
       <Database size={27} />
       <b>No data in this workspace yet</b>
@@ -423,7 +556,7 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
       </article>
       <article className="surface-card reports-card">
         <div className="section-heading"><div><p className="overline">TEAM BRIEFS</p><h2>Recent reports</h2></div><button className="text-link compact" onClick={() => onGo("reports")}>See all <ArrowRight size={14} /></button></div>
-        {reports.length ? reports.slice(0, 3).map((report) => <button className="report-row" key={report.id} onClick={() => onGo("reports")}><span className="report-file"><FileBarChart2 size={17} /></span><span className="report-info"><b>{report.title}</b><small>{report.dataset_name} · {new Date(report.created_at).toLocaleDateString()}</small></span><ChevronRight size={15} /></button>) : <div className="empty-inline"><FileBarChart2 size={20} /><span>No reports shared yet.</span></div>}
+        {reports.length ? reports.slice(0, 3).map((report) => <button className="report-row" key={report.id} onClick={() => onGo("reports")}><span className="report-file"><FileBarChart2 size={17} /></span><span className="report-info"><b>{report.title}</b><small>{report.dataset_name} · {new Date(report.published_at ?? report.created_at).toLocaleDateString()}</small></span><ChevronRight size={15} /></button>) : <div className="empty-inline"><FileBarChart2 size={20} /><span>No reports shared yet.</span></div>}
         {can(user, "assistant:ask") && <button className="assistant-nudge" onClick={() => onGo("assistant")}><span className="nudge-icon"><Sparkles size={16} /></span><span><b>Want to go deeper?</b><small>Ask AtlasIQ about the numbers</small></span><ArrowRight size={15} /></button>}
       </article>
     </section>
@@ -440,9 +573,48 @@ function Catalog({ datasets, user, onUpload, onInspect, onCombine, onDelete, onD
 }) {
   const [dragging, setDragging] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [formatFilter, setFormatFilter] = useState("all");
+  const [healthFilter, setHealthFilter] = useState<"all" | "healthy" | "review">("all");
+  const [sortKey, setSortKey] = useState<DatasetSortKey>("created_at");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const canDelete = can(user, "dataset:delete");
   const selectedDatasets = datasets.filter((dataset) => selectedIds.includes(dataset.id));
-  const allSelected = datasets.length > 0 && selectedDatasets.length === datasets.length;
+  const formats = useMemo(() => [...new Set(datasets.map((dataset) => dataset.format))].sort(), [datasets]);
+  const visibleDatasets = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    const filtered = datasets.filter((dataset) => {
+      const matchesQuery = !normalizedQuery || [dataset.name, dataset.table_name, dataset.format].some((value) => value.toLowerCase().includes(normalizedQuery));
+      const matchesFormat = formatFilter === "all" || dataset.format === formatFilter;
+      const matchesHealth = healthFilter === "all"
+        || (healthFilter === "healthy" ? dataset.quality_score.overall >= 90 : dataset.quality_score.overall < 90);
+      return matchesQuery && matchesFormat && matchesHealth;
+    });
+    return [...filtered].sort((left, right) => {
+      const leftValue = sortKey === "name" ? left.name.toLowerCase()
+        : sortKey === "format" ? left.format.toLowerCase()
+          : sortKey === "row_count" ? left.row_count
+            : sortKey === "column_count" ? left.column_count
+              : sortKey === "quality" ? left.quality_score.overall
+                : Date.parse(left.created_at);
+      const rightValue = sortKey === "name" ? right.name.toLowerCase()
+        : sortKey === "format" ? right.format.toLowerCase()
+          : sortKey === "row_count" ? right.row_count
+            : sortKey === "column_count" ? right.column_count
+              : sortKey === "quality" ? right.quality_score.overall
+                : Date.parse(right.created_at);
+      const comparison = leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : 0;
+      return sortDirection === "asc" ? comparison : -comparison;
+    });
+  }, [datasets, formatFilter, healthFilter, query, sortDirection, sortKey]);
+  const allVisibleSelected = visibleDatasets.length > 0 && visibleDatasets.every((dataset) => selectedIds.includes(dataset.id));
+  const toggleSort = (nextKey: DatasetSortKey) => {
+    if (sortKey === nextKey) setSortDirection((current) => current === "asc" ? "desc" : "asc");
+    else {
+      setSortKey(nextKey);
+      setSortDirection(nextKey === "name" || nextKey === "format" ? "asc" : "desc");
+    }
+  };
   useEffect(() => {
     const availableIds = new Set(datasets.map((dataset) => dataset.id));
     setSelectedIds((current) => current.filter((id) => availableIds.has(id)));
@@ -455,11 +627,13 @@ function Catalog({ datasets, user, onUpload, onInspect, onCombine, onDelete, onD
       <span className="drop-icon"><Upload size={19} /></span><span><b>Drop files here to add data</b><small>CSV, TSV, Excel, Parquet, Feather, SQLite, JSON, XML, YAML, text, PDF, or ZIP · No upload-count cap · 12 MiB per file</small></span>
     </div>}
     <div className="catalog-summary"><div className="summary-cell"><span className="summary-icon"><Database size={17} /></span><span><b>{datasets.length}</b><small>Data sources</small></span></div><div className="summary-cell"><span className="summary-icon lavender"><Table2 size={17} /></span><span><b>{fmt.format(datasets.reduce((sum, dataset) => sum + dataset.row_count, 0))}</b><small>Total records</small></span></div><div className="summary-cell"><span className="summary-icon blue"><ShieldCheck size={17} /></span><span><b>{datasets.length ? Math.round(datasets.reduce((sum, dataset) => sum + dataset.quality_score.overall, 0) / datasets.length) : 0}%</b><small>Average data quality</small></span></div></div>
-    <section className="surface-card catalog-table-card"><div className="table-heading"><div><h2>Workspace data</h2><p>{canDelete ? "Use the checkboxes to select datasets for bulk deletion." : can(user, "dataset:upload") ? "Uploaded data is private to this workspace." : "Datasets shared with your workspace."}</p></div>{canDelete && <div className="catalog-selection-actions">{selectedDatasets.length > 0 ? <><span className="tiny-tag">{selectedDatasets.length} selected</span><button className="button button-danger" onClick={() => onDeleteMany(selectedDatasets.map(({ id, name }) => ({ id, name })))} disabled={busy}><Trash2 size={15} /> Delete selected</button><button className="button button-light" onClick={() => setSelectedIds([])} disabled={busy}>Clear selection</button></> : <span className="tiny-tag"><span /> Live registry</span>}</div>}</div>
-      <div className="table-scroll"><table><thead><tr>{canDelete && <th><input type="checkbox" aria-label="Select all datasets" checked={allSelected} disabled={!datasets.length || busy} onChange={(event) => setSelectedIds(event.target.checked ? datasets.map((dataset) => dataset.id) : [])} /></th>}<th>Dataset</th><th>Format</th><th>Records</th><th>Fields</th><th>Data health</th><th>Added</th><th /></tr></thead><tbody>
-        {datasets.map((dataset) => <tr key={dataset.id}>{canDelete && <td><input type="checkbox" aria-label={`Select ${dataset.name}`} checked={selectedIds.includes(dataset.id)} disabled={busy} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, dataset.id] : current.filter((id) => id !== dataset.id))} /></td>}<td><div className="dataset-cell"><span className="dataset-file"><Table2 size={17} /></span><span><b>{dataset.name}</b><small>{dataset.table_name}</small></span></div></td><td><span className="format-tag">{dataset.format}</span></td><td>{fmt.format(dataset.row_count)}</td><td>{dataset.column_count}</td><td><span className={`quality-pill ${dataset.quality_score.overall > 90 ? "good" : "review"}`}><span />{dataset.quality_score.overall}%</span></td><td>{new Date(dataset.created_at).toLocaleDateString()}</td><td><button className="icon-quiet" onClick={() => onInspect(dataset.id)} aria-label={`Inspect ${dataset.name}`}><ChevronRight size={17} /></button>{canDelete && <button className="icon-quiet" onClick={(event) => { event.stopPropagation(); onDelete(dataset.id, dataset.name); }} aria-label={`Delete ${dataset.name}`}><Trash2 size={15} /></button>}</td></tr>)}
+    <section className="surface-card catalog-table-card"><div className="table-heading"><div><h2>Workspace data</h2><p>{canDelete ? "Select datasets for bulk actions. Search and sort update the registry immediately." : can(user, "dataset:upload") ? "Uploaded data is private to this workspace." : "Datasets shared with your workspace."}</p></div>{canDelete && <div className="catalog-selection-actions">{selectedDatasets.length > 0 ? <><span className="tiny-tag">{selectedDatasets.length} selected</span><button className="button button-danger" onClick={() => onDeleteMany(selectedDatasets.map(({ id, name }) => ({ id, name })))} disabled={busy}><Trash2 size={15} /> Delete selected</button><button className="button button-light" onClick={() => setSelectedIds([])} disabled={busy}>Clear selection</button></> : <span className="tiny-tag"><span /> Live registry</span>}</div>}</div>
+      <div className="catalog-controls" aria-label="Filter datasets"><label className="control-search"><Search size={15} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search datasets or table names" aria-label="Search datasets" /></label><label><span className="sr-only">Filter by format</span><select value={formatFilter} onChange={(event) => setFormatFilter(event.target.value)} aria-label="Filter by format"><option value="all">All formats</option>{formats.map((format) => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label><label><span className="sr-only">Filter by quality</span><select value={healthFilter} onChange={(event) => setHealthFilter(event.target.value as typeof healthFilter)} aria-label="Filter by data health"><option value="all">All health</option><option value="healthy">Healthy · 90%+</option><option value="review">Needs review</option></select></label><span className="control-result-count">{visibleDatasets.length} of {datasets.length}</span></div>
+      <div className="table-scroll"><table><thead><tr>{canDelete && <th><input type="checkbox" aria-label="Select visible datasets" checked={allVisibleSelected} disabled={!visibleDatasets.length || busy} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...new Set([...current, ...visibleDatasets.map((dataset) => dataset.id)])] : current.filter((id) => !visibleDatasets.some((dataset) => dataset.id === id)))} /></th>}<th><button className="sort-header" type="button" onClick={() => toggleSort("name")}>Dataset{sortKey === "name" && <span>{sortDirection === "asc" ? "↑" : "↓"}</span>}</button></th><th><button className="sort-header" type="button" onClick={() => toggleSort("format")}>Format{sortKey === "format" && <span>{sortDirection === "asc" ? "↑" : "↓"}</span>}</button></th><th><button className="sort-header" type="button" onClick={() => toggleSort("row_count")}>Records{sortKey === "row_count" && <span>{sortDirection === "asc" ? "↑" : "↓"}</span>}</button></th><th><button className="sort-header" type="button" onClick={() => toggleSort("column_count")}>Fields{sortKey === "column_count" && <span>{sortDirection === "asc" ? "↑" : "↓"}</span>}</button></th><th><button className="sort-header" type="button" onClick={() => toggleSort("quality")}>Data health{sortKey === "quality" && <span>{sortDirection === "asc" ? "↑" : "↓"}</span>}</button></th><th><button className="sort-header" type="button" onClick={() => toggleSort("created_at")}>Added{sortKey === "created_at" && <span>{sortDirection === "asc" ? "↑" : "↓"}</span>}</button></th><th /></tr></thead><tbody>
+        {visibleDatasets.map((dataset) => <tr key={dataset.id}>{canDelete && <td><input type="checkbox" aria-label={`Select ${dataset.name}`} checked={selectedIds.includes(dataset.id)} disabled={busy} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, dataset.id] : current.filter((id) => id !== dataset.id))} /></td>}<td><div className="dataset-cell"><span className="dataset-file"><Table2 size={17} /></span><span><b>{dataset.name}</b><small>{dataset.table_name}</small></span></div></td><td><span className="format-tag">{dataset.format}</span></td><td className="tabular-nums">{fmt.format(dataset.row_count)}</td><td className="tabular-nums">{dataset.column_count}</td><td><span className={`quality-pill ${dataset.quality_score.overall > 90 ? "good" : "review"}`}><span />{dataset.quality_score.overall}%</span></td><td>{new Date(dataset.created_at).toLocaleDateString()}</td><td><button className="icon-quiet" onClick={() => onInspect(dataset.id)} aria-label={`Inspect ${dataset.name}`}><ChevronRight size={17} /></button>{canDelete && <button className="icon-quiet" onClick={(event) => { event.stopPropagation(); onDelete(dataset.id, dataset.name); }} aria-label={`Delete ${dataset.name}`}><Trash2 size={15} /></button>}</td></tr>)}
       </tbody></table></div>
       {!datasets.length && <div className="empty-state"><Database size={25} /><b>No datasets yet</b><span>Add files in supported tabular, text, or archive formats to start exploring.</span></div>}
+      {datasets.length > 0 && !visibleDatasets.length && <div className="empty-state"><Search size={25} /><b>No matching datasets</b><span>Try a different search term or clear one of the filters.</span><button className="button button-light" onClick={() => { setQuery(""); setFormatFilter("all"); setHealthFilter("all"); }}>Clear filters</button></div>}
     </section>
   </div>;
 }
@@ -532,15 +706,30 @@ function UploadReview({ items, busy, onCancel, onImport }: {
 }
 
 function ReportsView({ reports, user, hasDatasets, onGenerate, busy, onDownload }: { reports: Report[]; user: User; hasDatasets: boolean; onGenerate: () => void; busy: boolean; onDownload: (report: Report) => void }) {
+  const [query, setQuery] = useState("");
+  const [authorFilter, setAuthorFilter] = useState<"all" | Role>("all");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
+  const authors = useMemo(() => [...new Set(reports.map((report) => report.author_role))], [reports]);
+  const visibleReports = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return [...reports].filter((report) => {
+      const matchesQuery = !normalizedQuery || [report.title, report.dataset_name, report.author_email, report.evidence_id].some((value) => value.toLowerCase().includes(normalizedQuery));
+      return matchesQuery && (authorFilter === "all" || report.author_role === authorFilter);
+    }).sort((left, right) => {
+      const comparison = Date.parse(left.created_at) - Date.parse(right.created_at);
+      return sortDirection === "asc" ? comparison : -comparison;
+    });
+  }, [authorFilter, query, reports, sortDirection]);
   return <div className="page-enter">
     <div className="page-title-row"><div><p className="overline">DECISIONS, DOCUMENTED</p><h1>{user.role === "stakeholder" ? "Shared reports" : "Reports"}</h1><p className="page-lede">Verified findings your whole team can come back to.</p></div>{can(user, "report:generate") && <button className="button button-dark" onClick={onGenerate} disabled={busy || !hasDatasets}><FilePlus2 size={16} />{busy ? "Preparing…" : "Generate report"}</button>}</div>
     <div className="report-library"><div className="library-intro"><span className="library-mark"><FileBarChart2 size={21} /></span><div><b>{reports.length} published {reports.length === 1 ? "report" : "reports"}</b><span>Evidence IDs let you trace findings back to the exact analysis.</span></div></div>
-      {reports.length ? reports.map((report) => <article className="report-card" key={report.id}><div className="report-card-top"><span className="report-cover"><FileBarChart2 size={22} /></span><span className="role-chip">{roleLabels[report.author_role]}</span></div><h2>{report.title}</h2><p className="report-meta">Prepared by {report.author_email} · {new Date(report.created_at).toLocaleDateString()}</p><div className="report-context"><span>{report.dataset_name}</span><span>Evidence {report.evidence_id}</span></div><div className="report-actions"><button className="button button-light" onClick={() => onDownload(report)}><Download size={15} /> Download brief</button><button className="icon-quiet" onClick={() => onDownload(report)} aria-label="Download report"><ArrowDownToLine size={17} /></button></div></article>) : <div className="empty-state"><FileBarChart2 size={25} /><b>Nothing published yet</b><span>{can(user, "report:generate") ? hasDatasets ? "Generate a brief to make your first verified report." : "Add a dataset before generating a report." : "Your team has not shared a report yet."}</span></div>}
+      <div className="report-controls" aria-label="Filter reports"><label className="control-search"><Search size={15} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search reports, sources, or evidence IDs" aria-label="Search reports" /></label><label><span className="sr-only">Filter by author role</span><select value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value as typeof authorFilter)} aria-label="Filter reports by author role"><option value="all">All authors</option>{authors.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></label><button className="button button-light" type="button" onClick={() => setSortDirection((current) => current === "asc" ? "desc" : "asc")} aria-label="Toggle report date order">{sortDirection === "asc" ? "Oldest first" : "Newest first"}</button><span className="control-result-count">{visibleReports.length} shown</span></div>\n      {visibleReports.length ? visibleReports.map((report) => <article className="report-card" key={report.id}><div className="report-card-top"><span className="report-cover"><FileBarChart2 size={22} /></span><span className="role-chip">{roleLabels[report.author_role]}</span><span className="tiny-tag">v{report.version ?? 1} · {report.status ?? "published"}</span></div><h2>{report.title}</h2><p className="report-meta">Prepared by {report.author_email} · {new Date(report.published_at ?? report.created_at).toLocaleDateString()}</p><div className="report-context"><span>{report.dataset_name}</span><span>Evidence {report.evidence_id}</span></div><div className="report-actions"><button className="button button-light" onClick={() => onDownload(report)}><Download size={15} /> Download brief</button><button className="icon-quiet" onClick={() => onDownload(report)} aria-label="Download report"><ArrowDownToLine size={17} /></button></div></article>) : <div className="empty-state"><FileBarChart2 size={25} /><b>{reports.length ? "No matching reports" : "Nothing published yet"}</b><span>{reports.length ? "Try a different search or author filter." : can(user, "report:generate") ? hasDatasets ? "Generate a brief to make your first verified report." : "Add a dataset before generating a report." : "Your team has not shared a report yet."}</span></div>}
     </div>
   </div>;
 }
 
-function Assistant({ messages, onAsk, busy, hasData, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge, userName, onClear }: {
+function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge, userName, onClear }: {
+  role: Role;
   messages: ChatMessage[]; onAsk: (question: string) => void; busy: boolean; hasData: boolean; canUpload: boolean;
   knowledgeDocuments: KnowledgeDocument[]; canManageKnowledge: boolean; onOpenCatalog: () => void;
   onAddKnowledge: (document: { title: string; source: string; content: string }) => Promise<boolean>;
@@ -548,27 +737,27 @@ function Assistant({ messages, onAsk, busy, hasData, canUpload, knowledgeDocumen
   userName: string; onClear: () => void;
 }) {
   const [question, setQuestion] = useState("");
-  const suggestions = ["What stands out in the latest results?", "Which category is leading?", "How healthy is this data?"];
+  const experience = assistantExperience[role];
   const send = (event: FormEvent) => { event.preventDefault(); if (!question.trim() || busy) return; onAsk(question.trim()); setQuestion(""); };
   return <div className="page-enter assistant-page">
-    <div className="page-title-row"><div><p className="overline">YOUR EVIDENCE, IN CONTEXT</p><h1>Ask AtlasIQ</h1><p className="page-lede">A thoughtful answer to the question behind the numbers.</p></div><span className="ai-ready"><span /> {busy ? "Thinking" : "Grounded in verified reports"}</span></div>
+    <div className="page-title-row"><div><p className="overline">{experience.eyebrow}</p><h1>{experience.heading}</h1><p className="page-lede">{experience.lede}</p></div><span className="ai-ready"><span /> {busy ? experience.busy : experience.scope}</span></div>
     {hasData ? <div className="assistant-layout">
       <section className="surface-card conversation">
-        <div className="conversation-header"><span className="ai-avatar"><Sparkles size={17} /></span><div><b>AtlasIQ analyst</b><small>Answers cite the verified evidence they use</small></div>{messages.length > 0 && <button className="icon-quiet" onClick={onClear} disabled={busy} aria-label="Start a new conversation" title="New conversation"><X size={15} /></button>}<span className="online-indicator"><i /> Ready</span></div>
+        <div className="conversation-header"><span className="ai-avatar"><Sparkles size={17} /></span><div><b>{experience.title}</b><small>{experience.subhead}</small></div>{messages.length > 0 && <button className="icon-quiet" onClick={onClear} disabled={busy} aria-label="Start a new conversation" title="New conversation"><X size={15} /></button>}<span className="online-indicator"><i /> Ready</span></div>
         <div className="message-list" aria-live="polite">
-          <div className="message assistant-message"><span className="message-avatar"><Bot size={16} /></span><div><p>Hi {userName.split(" ")[0]}. I can help unpack the published analysis in this workspace. Ask me about a trend, a category, or what a report means — follow-up questions work too.</p><small>Grounded in your workspace insights</small></div></div>
+          <div className="message assistant-message"><span className="message-avatar"><Bot size={16} /></span><div><p>Hi {userName.split(" ")[0]}. {experience.welcome}</p><small>Grounded in {experience.scope}</small></div></div>
           {messages.map((message, index) => <div className={`message ${message.role === "user" ? "user-message" : "assistant-message"}`} key={`${index}-${message.text.slice(0, 16)}`}>
             {message.role === "assistant" && <span className="message-avatar"><Bot size={16} /></span>}
             <div className="message-bubble"><p>{message.text}</p>{message.evidence && <small><ShieldCheck size={12} /> Evidence {message.evidence} · {message.mode === "gemini-generate-content" ? "Live LLM" : message.mode === "evidence-summary" ? "Evidence-only" : "RAG-assisted"}</small>}</div>
           </div>)}
-          {busy && <div className="thinking"><span /><span /><span /> AtlasIQ is reviewing the evidence</div>}
+          {busy && <div className="thinking"><span /><span /><span /> {experience.busy}</div>}
         </div>
-        {!messages.length && <div className="suggestion-row">{suggestions.map((suggestion) => <button key={suggestion} onClick={() => onAsk(suggestion)}>{suggestion}<ArrowRight size={13} /></button>)}</div>}
-        <form className="message-compose" onSubmit={send}><input aria-label="Ask about your reports" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about your reports…" maxLength={1000} /><button className="send-button" disabled={!question.trim() || busy} aria-label="Send question"><Send size={17} /></button></form>
+        {!messages.length && <div className="suggestion-row">{experience.suggestions.map((suggestion) => <button key={suggestion} onClick={() => onAsk(suggestion)}>{suggestion}<ArrowRight size={13} /></button>)}</div>}
+        <form className="message-compose" onSubmit={send}><input aria-label={`Ask the ${roleLabels[role]} assistant`} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={experience.placeholder} maxLength={1000} /><button className="send-button" disabled={!question.trim() || busy} aria-label="Send question"><Send size={17} /></button></form>
         <p className="ai-disclaimer"><LockKeyhole size={12} /> Raw dataset rows are not sent to the LLM. Retrieved workspace notes may be sent when Gemini is configured. Check answers against cited evidence.</p>
       </section>
       <aside className="assistant-side">
-        <div className="surface-card assistant-note"><span className="note-sparkle"><Sparkles size={16} /></span><p className="overline">HOW ATLASIQ THINKS</p><h3>Evidence first.<br />Words second.</h3><p>Core metrics are calculated by the analytics engine. The assistant explains those verified summaries — it does not invent the math.</p><div className="note-divider" /><div className="note-step"><span>01</span><p><b>Numbers are computed</b><small>From the selected workspace data</small></p><Check size={15} /></div><div className="note-step"><span>02</span><p><b>Context is added</b><small>Using published reports and evidence IDs</small></p><Check size={15} /></div></div>
+        <div className="surface-card assistant-note"><span className="note-sparkle"><Sparkles size={16} /></span><p className="overline">YOUR {roleLabels[role].toUpperCase()} VIEW</p><h3>Evidence first.<br />Words second.</h3><p>Core metrics are calculated by AtlasIQ. Answers are tailored to your role and use only the verified summaries and source context available to this workspace.</p><div className="note-divider" /><div className="note-step"><span>01</span><p><b>Metrics are computed</b><small>By the workspace analytics engine</small></p><Check size={15} /></div><div className="note-step"><span>02</span><p><b>Answers stay in scope</b><small>With evidence IDs and role-aware context</small></p><Check size={15} /></div></div>
         <div className="assistant-privacy"><ShieldCheck size={17} /><span><b>Your workspace stays yours</b><small>Access follows your assigned role. Each question is recorded in the audit trail.</small></span></div>
       </aside>
     </div> : <section className="surface-card empty-state dashboard-empty"><Database size={27} /><b>No workspace data to analyze yet</b><span>{canUpload ? "Add a dataset before asking AtlasIQ to analyze your data." : "Ask a workspace Admin or Analyst to add data before asking AtlasIQ to analyze it."}</span>{canUpload && <button className="button button-dark" onClick={onOpenCatalog}>Open data catalog</button>}</section>}
@@ -622,12 +811,21 @@ function QueryStudio({ datasets, result, onRun, onExport, busy }: { datasets: Da
 
 function Team({ members, user, onRoleChange, busy, onNotify }: { members: TeamMember[]; user: User; onRoleChange: (id: string, role: Role) => void; busy: string; onNotify: (message: string) => void }) {
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [memberQuery, setMemberQuery] = useState("");
+  const [memberRoleFilter, setMemberRoleFilter] = useState<"all" | Role>("all");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<Role>("analyst");
   const [inviteToken, setInviteToken] = useState("");
   const [inviteError, setInviteError] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
   const inviteUrl = `${window.location.origin}/?invite=${encodeURIComponent(inviteToken)}`;
+  const visibleMembers = useMemo(() => {
+    const normalizedQuery = memberQuery.trim().toLowerCase();
+    return members.filter((member) => {
+      const matchesQuery = !normalizedQuery || [member.name, member.email].some((value) => value.toLowerCase().includes(normalizedQuery));
+      return matchesQuery && (memberRoleFilter === "all" || member.role === memberRoleFilter);
+    });
+  }, [memberQuery, memberRoleFilter, members]);
   const createInvite = (event: FormEvent) => {
     event.preventDefault();
     setInviteBusy(true);
@@ -649,8 +847,8 @@ function Team({ members, user, onRoleChange, busy, onNotify }: { members: TeamMe
   return <div className="page-enter">
     <div className="page-title-row"><div><p className="overline">PEOPLE, WITH THE RIGHT PERMISSIONS</p><h1>Team & access</h1><p className="page-lede">Your workspace is safer when access is thoughtful.</p></div><div className="welcome-actions"><span className="permission-note"><ShieldCheck size={15} /> Admin-managed roles</span><button className="button button-dark" onClick={() => { setInviteToken(""); setInviteError(""); setInviteOpen(true); }}><Plus size={15} /> Invite teammate</button></div></div>
     <div className="role-summary">{(["admin", "analyst", "stakeholder"] as Role[]).map((role) => <div className="role-summary-card" key={role}><span className={`role-avatar ${role}`}>{role === "admin" ? <ShieldCheck size={16} /> : role === "analyst" ? <BarChart3 size={16} /> : <FileBarChart2 size={16} />}</span><div><b>{roleLabels[role]}</b><small>{role === "admin" ? "Manage members, data, and security" : role === "analyst" ? "Analyze, query, and publish reports" : "View published analysis and ask questions"}</small></div><strong>{members.filter((member) => member.role === role).length}</strong></div>)}</div>
-    <section className="surface-card team-card"><div className="table-heading"><div><h2>Workspace members</h2><p>Role changes are logged and apply immediately.</p></div><span className="tiny-tag">{members.length} members</span></div><div className="table-scroll"><table><thead><tr><th>Member</th><th>Email</th><th>Current role</th><th>Change role</th></tr></thead><tbody>
-      {members.map((member) => <tr key={member.id}><td><div className="member-name"><span className="member-avatar">{initials(member.name)}</span><b>{member.name}{member.id === user.id && <i>YOU</i>}</b></div></td><td>{member.email}</td><td><span className={`member-role ${member.role}`}>{roleLabels[member.role]}</span></td><td><select value={member.role} disabled={member.id === user.id || busy === member.id} onChange={(event) => onRoleChange(member.id, event.target.value as Role)} aria-label={`Set ${member.name}'s role`}>{(["admin", "analyst", "stakeholder"] as Role[]).map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></td></tr>)}
+    <section className="surface-card team-card"><div className="table-heading"><div><h2>Workspace members</h2><p>Role changes are logged and apply immediately.</p></div><span className="tiny-tag">{members.length} members</span></div><div className="member-controls" aria-label="Filter workspace members"><label className="control-search"><Search size={15} /><input type="search" value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} placeholder="Search name or email" aria-label="Search workspace members" /></label><label><span className="sr-only">Filter by role</span><select value={memberRoleFilter} onChange={(event) => setMemberRoleFilter(event.target.value as typeof memberRoleFilter)} aria-label="Filter members by role"><option value="all">All roles</option><option value="admin">Admins</option><option value="analyst">Analysts</option><option value="stakeholder">Stakeholders</option></select></label><span className="control-result-count">{visibleMembers.length} shown</span></div><div className="table-scroll"><table><thead><tr><th>Member</th><th>Email</th><th>Current role</th><th>Change role</th></tr></thead><tbody>
+      {visibleMembers.map((member) => <tr key={member.id}><td><div className="member-name"><span className="member-avatar">{initials(member.name)}</span><b>{member.name}{member.id === user.id && <i>YOU</i>}</b></div></td><td>{member.email}</td><td><span className={`member-role ${member.role}`}>{roleLabels[member.role]}</span></td><td><select value={member.role} disabled={member.id === user.id || busy === member.id} onChange={(event) => onRoleChange(member.id, event.target.value as Role)} aria-label={`Set ${member.name}'s role`}>{(["admin", "analyst", "stakeholder"] as Role[]).map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></td></tr>)}
     </tbody></table></div></section>
     <div className="security-callout"><LockKeyhole size={17} /><span><b>Role changes are deliberate.</b> Only workspace Admins can update teammate permissions. Your own Admin access cannot be removed here.</span></div>
     {inviteOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setInviteOpen(false); }}><section className="surface-card detail-modal combine-modal" role="dialog" aria-modal="true" aria-labelledby="invite-title"><div className="modal-header"><div><p className="overline">GROW YOUR WORKSPACE</p><h2 id="invite-title">{inviteToken ? "Invitation ready" : "Invite a teammate"}</h2></div><button className="icon-quiet" onClick={() => setInviteOpen(false)} aria-label="Close"><X size={18} /></button></div>{inviteToken ? <div className="invite-result"><p>Your invite is limited to <b>{inviteEmail}</b> as <b>{roleLabels[inviteRole]}</b> and expires in 48 hours. Share it through a trusted channel.</p><label>Private invitation link<input readOnly value={inviteUrl} onFocus={(event) => event.currentTarget.select()} /></label><div className="row-actions"><button className="button button-dark" onClick={copyInvite}><KeyRound size={15} /> Copy invite link</button><button className="button button-light" onClick={() => setInviteOpen(false)}>Done</button></div></div> : <form className="combine-form" onSubmit={createInvite}><label>Teammate's work email<input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@company.com" /></label><label>Workspace role<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)}><option value="analyst">Analyst · Analyze and publish reports</option><option value="stakeholder">Stakeholder · View reports and ask questions</option></select></label><p className="invite-help"><LockKeyhole size={14} /> This single-use invitation expires after 48 hours. Admin access can only be assigned from Team & access.</p>{inviteError && <div className="form-alert" role="alert">{inviteError}</div>}<button className="button button-dark full-button" disabled={inviteBusy}>{inviteBusy ? <span className="spinner" /> : <Plus size={15} />}{inviteBusy ? "Creating invite…" : "Create secure invite"}</button></form>}</section></div>}
@@ -663,8 +861,69 @@ function Audit({ events }: { events: AuditEvent[] }) {
   </div>;
 }
 
-function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSignOut: () => void; theme: Theme; onToggleTheme: () => void }) {
-  const [view, setView] = useState("overview");
+function LoadingWorkspace() {
+  return <div className="loading-workspace" role="status" aria-live="polite" aria-label="Loading workspace">
+    <div className="loading-title"><span className="skeleton skeleton-kicker" /><span className="skeleton skeleton-heading" /><span className="skeleton skeleton-copy" /></div>
+    <div className="loading-metrics">{[1, 2, 3, 4].map((item) => <span className="skeleton skeleton-metric" key={item} />)}</div>
+    <div className="loading-panels"><span className="skeleton skeleton-panel" /><span className="skeleton skeleton-panel" /></div>
+    <span className="loading-label"><span className="spinner dark" /> Preparing your workspace…</span>
+  </div>;
+}
+
+function AccessDenied({ onBack }: { onBack: () => void }) {
+  return <section className="surface-card access-denied page-enter" role="alert"><span className="access-denied-icon"><LockKeyhole size={19} /></span><p className="overline">PERMISSION REQUIRED</p><h1>This workspace view is restricted.</h1><p>Your role does not include the capability required for this route. Return to your role home to continue with the work available to you.</p><button className="button button-dark" onClick={onBack}><ArrowRight size={15} /> Return to overview</button></section>;
+}
+
+function ProfileView({ user, theme, onToggleTheme, onSaved }: { user: User; theme: Theme; onToggleTheme: () => void; onSaved: (user: User) => void }) {
+  const [name, setName] = useState(user.name);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => setName(user.name), [user.name]);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError("");
+    setSaved(false);
+    if (newPassword && newPassword !== confirmPassword) {
+      setError("New passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await api<{ user: User }>("/api/auth/profile", { method: "PATCH", body: JSON.stringify({ name, current_password: currentPassword, new_password: newPassword }) });
+      onSaved(response.user);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setSaved(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update your profile.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <div className="profile-page page-enter">
+    <div className="page-title-row"><div><p className="overline">YOUR ACCOUNT</p><h1>Profile & preferences</h1><p className="page-lede">Keep your identity and sign-in details current across this workspace.</p></div><span className="profile-role-badge"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span></div>
+    <div className="profile-layout">
+      <section className="surface-card profile-identity-card"><div className="profile-hero"><span className="profile-hero-avatar">{initials(user.name)}</span><div><p className="overline">MEMBER SINCE</p><h2>{user.name}</h2><p>{user.email}</p></div></div><div className="profile-detail-list"><div><span>Workspace</span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b></div><div><span>Access level</span><b>{roleLabels[user.role]}</b></div><div><span>Account status</span><b className="status-positive"><i /> Active</b></div></div><div className="profile-security-note"><ShieldCheck size={16} /><span><b>Workspace-scoped access</b><small>Your role and permissions are enforced by the AtlasIQ API.</small></span></div></section>
+      <form className="surface-card profile-form" onSubmit={submit}><div className="section-heading"><div><p className="overline">PERSONAL DETAILS</p><h2>Account information</h2></div><UserCircle size={19} /></div><label className="profile-field"><span>Display name</span><input value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required autoComplete="name" /></label><label className="profile-field"><span>Email address</span><input value={user.email} readOnly disabled autoComplete="email" /><small>Email changes are managed by your workspace administrator.</small></label><div className="profile-divider" /><div className="profile-form-heading"><KeyRound size={16} /><div><b>Change password</b><small>Leave these fields blank to keep your current password.</small></div></div><label className="profile-field"><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label><div className="profile-password-grid"><label className="profile-field"><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label><label className="profile-field"><span>Confirm password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label></div>{error && <div className="form-alert" role="alert">{error}</div>}{saved && <div className="profile-saved" role="status"><Check size={15} /> Profile updated successfully.</div>}<div className="profile-form-actions"><div><p className="overline">APPEARANCE</p><span>Use {theme === "dark" ? "light" : "dark"} mode</span></div><button type="button" className="button button-light" onClick={onToggleTheme}>{theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}{theme === "dark" ? "Switch to light" : "Switch to dark"}</button><button className="button button-dark" disabled={busy}>{busy ? <span className="spinner" /> : <Check size={15} />}{busy ? "Saving…" : "Save changes"}</button></div></form>
+    </div>
+  </div>;
+}
+
+function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { user: User; onSignOut: () => void; theme: Theme; onToggleTheme: () => void; onUserUpdated: (user: User) => void }) {
+  const [view, setViewState] = useState<ViewId>(() => roleView(window.location.hash.slice(1) || user.portal?.default_view || "overview"));
+  const setView = useCallback((nextView: ViewId) => {
+    setViewState(nextView);
+    const nextHash = `#${nextView}`;
+    if (window.location.hash !== nextHash) window.history.pushState(null, "", nextHash);
+  }, []);
   const [menuOpen, setMenuOpen] = useState(false);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [trashDatasets, setTrashDatasets] = useState<Dataset[]>([]);
@@ -695,7 +954,10 @@ function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSig
   const [toastTimer, setToastTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [showTrash, setShowTrash] = useState(false);
-  const nav = navItems[user.role];
+  const nav = navItems[user.role].filter((item) => {
+    const itemView = roleView(item.id);
+    return (itemView === "profile" || !user.portal?.navigation || user.portal.navigation.includes(itemView)) && canView(user, itemView);
+  });
   const currentPage = nav.find((item) => item.id === view)?.label ?? "Overview";
   const currentLeft = datasets.find((dataset) => dataset.id === leftId);
   const currentRight = datasets.find((dataset) => dataset.id === rightId);
@@ -752,15 +1014,42 @@ function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSig
 
   useEffect(() => { void refresh(""); }, [user.id, user.role]);
   useEffect(() => {
+    const handleRouteChange = () => setViewState(roleView(window.location.hash.slice(1) || user.portal?.default_view || "overview"));
+    window.addEventListener("hashchange", handleRouteChange);
+    window.addEventListener("popstate", handleRouteChange);
+    return () => {
+      window.removeEventListener("hashchange", handleRouteChange);
+      window.removeEventListener("popstate", handleRouteChange);
+    };
+  }, [user.portal?.default_view]);
+  useEffect(() => {
+    if (!canView(user, view)) {
+      setView(roleView(user.portal?.default_view ?? "overview"));
+      setShowTrash(false);
+    }
+  }, [user, view]);
+  useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setView("assistant");
+        if (canView(user, "assistant")) setView("assistant");
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
+  }, [user]);
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (uploadReview) setUploadReview(null);
+      else if (pendingDelete) setPendingDelete(null);
+      else if (inspect) setInspect(null);
+      else if (combineOpen) setCombineOpen(false);
+      else if (menuOpen) setMenuOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [combineOpen, inspect, menuOpen, pendingDelete, uploadReview]);
 
   const runAction = async (action: () => Promise<void>, success?: string) => {
     setActionBusy(true);
@@ -844,8 +1133,11 @@ function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSig
     try {
       const response = await api<{ datasets: Dataset[] }>("/api/datasets/trash");
       setTrashDatasets(response.datasets);
-    } catch {
+    } catch (reason) {
       setTrashDatasets([]);
+      if (!(reason instanceof ApiResponseError && reason.status === 404)) {
+        setError(reason instanceof Error ? reason.message : "Unable to load workspace trash.");
+      }
     }
   }, [user]);
 
@@ -978,12 +1270,14 @@ function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSig
   });
 
   const content = (() => {
-    if (loading && !insight) return <div className="loading-screen"><span className="spinner dark" /><b>Preparing your workspace…</b></div>;
+    if (!canView(user, view)) return <AccessDenied onBack={() => setView(roleView(user.portal?.default_view ?? "overview"))} />;
+    if (loading && !insight) return <LoadingWorkspace />;
     if (view === "overview") return <Overview user={user} insight={insight} reports={reports} datasets={datasets} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
     if (view === "catalog" && showTrash) return <TrashView datasets={trashDatasets} user={user} onRestore={restoreDataset} onPurge={(id, name) => openDeleteConfirm(id, name, true)} onBack={() => setShowTrash(false)} busy={actionBusy} />;
     if (view === "catalog") return <Catalog datasets={datasets} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} onDelete={(id, name) => openDeleteConfirm(id, name, false)} onDeleteMany={openBulkDeleteConfirm} onOpenTrash={() => { void loadTrash(); setShowTrash(true); }} trashCount={trashDatasets.length} busy={actionBusy} />;
     if (view === "reports") return <ReportsView reports={reports} user={user} hasDatasets={datasets.length > 0} onGenerate={generateReport} busy={actionBusy} onDownload={downloadReport} />;
-    if (view === "assistant") return <Assistant messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} userName={user.name} onClear={() => setMessages([])} />;
+    if (view === "assistant") return <Assistant role={user.role} messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} userName={user.name} onClear={() => setMessages([])} />;
+    if (view === "profile") return <ProfileView user={user} theme={theme} onToggleTheme={onToggleTheme} onSaved={onUserUpdated} />;
     if (view === "sql" && can(user, "sql:execute")) return <QueryStudio datasets={datasets} result={queryResult} onRun={runQuery} onExport={exportQuery} busy={actionBusy} />;
     if (view === "team" && can(user, "users:manage")) return <Team members={members} user={user} onRoleChange={updateRole} busy={busyMember} onNotify={notify} />;
     if (view === "audit" && can(user, "audit:read")) return <Audit events={events} />;
@@ -993,13 +1287,13 @@ function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSig
   return <div className="app-frame">
     <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
       <div className="sidebar-brand"><Brand /><span className="workspace-label">WORKSPACE</span></div>
-      <button className="workspace-switch"><span className="workspace-avatar">{initials(user.workspace?.name ?? "AtlasIQ")}</span><span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b><small>Business account</small></span><ChevronDown size={14} /></button>
-      <p className="nav-caption">WORKSPACE</p><nav className="main-nav">{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? "active" : ""} onClick={() => { setView(id); setShowTrash(false); setMenuOpen(false); }}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === "assistant" && <span className="nav-spark"><Sparkles size={12} /></span>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="help-card"><span className="help-icon"><CircleHelp size={16} /></span><div><b>Need a hand?</b><small>Explore your workspace</small></div><ArrowRight size={14} /></div><div className="sidebar-profile"><span className="profile-avatar">{initials(user.name)}</span><span className="profile-meta"><b>{user.name}</b><small>{roleLabels[user.role]}</small></span><button className="profile-menu" title="Sign out" onClick={onSignOut}><LogOut size={16} /></button></div></div>
+      <div className="workspace-switch" role="status"><span className="workspace-avatar">{initials(user.workspace?.name ?? "AtlasIQ")}</span><span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b><small>Business account</small></span><ChevronDown size={14} /></div>
+      <p className="nav-caption">WORKSPACE</p><nav className="main-nav">{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? "active" : ""} aria-current={view === id ? "page" : undefined} onClick={() => { setView(roleView(id)); setShowTrash(false); setMenuOpen(false); }}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === "assistant" && <span className="nav-spark"><Sparkles size={12} /></span>}</button>)}</nav>
+      <div className="sidebar-bottom"><button type="button" className="help-card" onClick={() => setView(canView(user, "assistant") ? "assistant" : "reports")}><span className="help-icon"><CircleHelp size={16} /></span><span><b>Need a hand?</b><small>Open a guided workspace view</small></span><ArrowRight size={14} /></button><div className="sidebar-profile"><button type="button" className="profile-summary-button" onClick={() => setView("profile")} aria-label="Open profile and preferences"><span className="profile-avatar">{initials(user.name)}</span><span className="profile-meta"><b>{user.name}</b><small>{roleLabels[user.role]}</small></span></button><button className="profile-menu" title="Sign out" onClick={onSignOut} aria-label="Sign out"><LogOut size={16} /></button></div></div>
     </aside>
     {menuOpen && <button className="mobile-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
     <main className="main-shell">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>{user.workspace?.name ?? "Workspace"}</span><ChevronRight size={13} /><b>{currentPage}</b></div></div><div className="topbar-right"><button className="topbar-search" onClick={() => setView("assistant")}><Search size={15} /><span>Ask about your data</span><kbd>⌘ K</kbd></button><ThemeToggle theme={theme} onToggle={onToggleTheme} /><span className="topbar-divider" /><span className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span><button className="notification-button" title="Workspace security"><Bell size={17} /><i /></button><span className="top-avatar">{initials(user.name)}</span></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>{user.workspace?.name ?? "Workspace"}</span><ChevronRight size={13} /><b>{currentPage}</b></div></div><div className="topbar-right"><button className="topbar-search" onClick={() => setView("assistant")}><Search size={15} /><span>Ask about your data</span><kbd>⌘ K</kbd></button><ThemeToggle theme={theme} onToggle={onToggleTheme} /><span className="topbar-divider" /><span className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span><button className="notification-button" title="Open workspace activity" aria-label="Open workspace activity" onClick={() => setView(user.role === "admin" ? "audit" : "reports")}><Bell size={17} /><i /></button><button type="button" className="top-avatar" onClick={() => setView("profile")} aria-label="Open profile and preferences">{initials(user.name)}</button></div></header>
       <div className="content-area">{error && <div className="global-error" role="alert"><CircleHelp size={16} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={15} /></button></div>}{content}</div>
     </main>
     {toast && <div className="toast-message"><Check size={16} />{toast}</div>}
@@ -1035,7 +1329,7 @@ function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSig
 }
 
 function WelcomeTransition({ user, isNew }: { user: User; isNew: boolean }) {
-  return <main className="welcome-transition" role="status" aria-live="polite"><div className="welcome-orbit" aria-hidden="true" /><div className="welcome-transition-card"><span className="welcome-mark"><Brand /></span><span className="welcome-check"><Check size={16} /></span><p className="overline">{isNew ? "YOUR WORKSPACE IS READY" : "SECURE SESSION ESTABLISHED"}</p><h1>{isNew ? "Welcome to AtlasIQ" : "Welcome back"},<br />{user.name || user.email.split("@")[0]}.</h1><p>{isNew ? "Your team’s decision workspace is ready." : "Getting your workspace ready."}</p><div className="welcome-progress"><span /></div></div></main>;
+  return <main className="welcome-transition" role="status" aria-live="polite"><div className="welcome-transition-card"><span className="welcome-mark"><Brand /></span><span className="welcome-check"><Check size={16} /></span><p className="overline">{isNew ? "YOUR WORKSPACE IS READY" : "SECURE SESSION ESTABLISHED"}</p><h1>{isNew ? "Welcome to AtlasIQ" : "Welcome back"},<br />{user.name || user.email.split("@")[0]}.</h1><p>{isNew ? "Your team’s decision workspace is ready." : "Getting your workspace ready."}</p><div className="welcome-progress"><span /></div></div></main>;
 }
 
 function App() {
@@ -1091,7 +1385,7 @@ function App() {
 
   if (checking) return <div className="boot-screen"><Brand /><span className="spinner dark" /></div>;
   if (welcome) return <WelcomeTransition user={welcome.user} isNew={welcome.isNew} />;
-  return <>{fatalError && <div className="fatal-alert" role="alert">{fatalError}<button onClick={() => setFatalError("")}><X size={15} /></button></div>}{user ? <AppShell user={user} onSignOut={() => void signOut()} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} /> : <AuthScreen onLogin={completeAuth} signedOut={signedOut} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} />}</>;
+  return <>{fatalError && <div className="fatal-alert" role="alert">{fatalError}<button onClick={() => setFatalError("")}><X size={15} /></button></div>}{user ? <AppShell user={user} onSignOut={() => void signOut()} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} onUserUpdated={setUser} /> : <AuthScreen onLogin={completeAuth} signedOut={signedOut} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} />}</>;
 }
 
 import { createRoot } from "react-dom/client";

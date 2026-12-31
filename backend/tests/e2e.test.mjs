@@ -151,6 +151,29 @@ try {
     });
     assert.equal(login.status, 200);
     assert.equal(login.json.user.id, adminUserId);
+
+    const profileUpdate = await req("/api/auth/profile", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { name: "Workspace Lead" },
+    });
+    assert.equal(profileUpdate.status, 200);
+    assert.equal(profileUpdate.json.user.name, "Workspace Lead");
+    assert.equal((await req("/api/auth/profile", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { name: "Workspace Lead", new_password: "short" },
+    })).status, 400);
+    const passwordUpdate = await req("/api/auth/profile", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { name: "Workspace Lead", current_password: "WorkspaceSecure123!", new_password: "WorkspaceSecure456!" },
+    });
+    assert.equal(passwordUpdate.status, 200);
+    assert.equal((await req("/api/auth/login", { method: "POST", body: { email: "owner@northstar.test", password: "WorkspaceSecure123!" } })).status, 401);
+    const updatedLogin = await req("/api/auth/login", { method: "POST", body: { email: "owner@northstar.test", password: "WorkspaceSecure456!" } });
+    assert.equal(updatedLogin.status, 200);
+    adminCookie = cookieOf(updatedLogin);
   });
 
   await test("Analysts can upload, combine, and query only workspace-provided data", async () => {
@@ -225,7 +248,20 @@ try {
       body: { question: "Which category is leading?", dataset_id: ledgerDatasetId },
     });
     assert.equal(categoryAnswer.status, 200);
+    assert.match(categoryAnswer.json.answer, /Workspace oversight summary/);
     assert.match(categoryAnswer.json.answer, /Leading category by revenue: Services \(\$250\)/);
+    const analystAnswer = await req("/api/assistant/ask", {
+      method: "POST",
+      cookie: analystCookie,
+      body: { question: "Which category is leading?", dataset_id: ledgerDatasetId },
+    });
+    assert.equal(analystAnswer.status, 200);
+    assert.match(analystAnswer.json.answer, /Data analysis summary/);
+    assert.equal((await req("/api/assistant/ask", {
+      method: "POST",
+      cookie: analystCookie,
+      body: { question: "Which category is leading?", dataset_id: "not-a-workspace-dataset" },
+    })).status, 404);
     const deniedMonitor = await req(`/api/insights/role-view?dataset_id=${encodeURIComponent(ledgerDatasetId)}&view_as=stakeholder`, { cookie: analystCookie });
     assert.equal(deniedMonitor.status, 403);
 
@@ -301,7 +337,8 @@ try {
       body: { question: "What is the data health?", dataset_id: ledgerDatasetId },
     });
     assert.equal(answer.status, 200);
-    assert.match(answer.json.answer, /verified findings/i);
+    assert.match(answer.json.answer, /Decision-ready summary/);
+    assert.doesNotMatch(answer.json.answer, /Records analyzed:/);
     assert.equal(answer.json.mode, "evidence-summary");
   });
 

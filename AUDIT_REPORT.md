@@ -4,7 +4,7 @@
 
 The project intentionally uses separate frontend and API ports during development. The reported “duplicate frontend port” behavior came from Vite automatically falling forward when its configured port was busy, alongside a separately configurable API port. The frontend now binds only to `127.0.0.1:5173` and fails clearly if that port is occupied. Production serves the frontend and API together on port `3000`.
 
-The audit also found configuration and container-runtime inconsistencies. Those are corrected below. The UI now uses a cohesive slate-and-blue palette, glass surfaces, persistent light/dark themes, and more compact animated controls.
+The audit also found configuration and container-runtime inconsistencies. Those are corrected below. The UI now uses a cohesive slate-and-blue palette, solid bordered surfaces, persistent light/dark themes, and more compact animated controls.
 
 ## Port and environment findings
 
@@ -28,7 +28,7 @@ The development frontend and API are separate services by design; they are not d
 
 - **Container runtime dependencies:** the runtime image copied the backend and built frontend but did not include the Node dependencies required by the server. The build stage now prunes development dependencies, and the runtime stage copies the resulting production `node_modules`.
 - **Role colors:** the Admin and Stakeholder accent colors did not match the application’s updated palette. Their accents now use the shared blue color family.
-- **Visual system:** replaced the inconsistent, saturated AI-style colors with a slate-and-blue palette, glass-like surfaces, and coordinated light/dark theme variables. The theme toggle is accessible and persists the selected theme.
+- **Visual system:** replaced the inconsistent, saturated AI-style colors with a disciplined slate-and-blue palette, solid surfaces, 1px borders, and coordinated light/dark theme variables. Removed decorative dot grids, orbit rings, cursor-following glow, aurora sweeps, floating badges, and backdrop blur. The theme toggle is accessible and persists the selected theme.
 - **Controls:** reduced button sizing and added restrained icon/button transitions while retaining reduced-motion support and responsive layout behavior.
 
 ## Verification
@@ -40,6 +40,7 @@ The development frontend and API are separate services by design; they are not d
 - Docker build — passed with `docker build --network=host -f deploy/Dockerfile -t atlasiq-audit-check .`.
 - Container runtime smoke test — passed: production image returned HTTP `200` and `{"status":"ok" ...}` from `/health`; Docker reported the container healthy.
 - Browser UI checks — light/dark toggle, theme persistence after reload, and mobile visibility passed.
+- Latest surface and interaction check — the production build completes with solid workspace surfaces, no backdrop blur declarations, role command centers, route guards, and searchable/sortable data controls.
 - `git diff --check` — passed; Git emitted only its Windows LF/CRLF normalization notices.
 
 ## Operational notes
