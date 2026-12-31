@@ -36,6 +36,9 @@ export const CONFIG = {
 if (Boolean(CONFIG.SUPABASE_URL) !== Boolean(CONFIG.SUPABASE_SERVICE_ROLE_KEY)) {
   throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured together.");
 }
+if (!Number.isInteger(CONFIG.PORT) || CONFIG.PORT < 1 || CONFIG.PORT > 65535) {
+  throw new Error("PORT must be an integer between 1 and 65535.");
+}
 if (CONFIG.SUPABASE_URL && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(CONFIG.SUPABASE_URL)) {
   throw new Error("SUPABASE_URL must be the HTTPS project URL from Supabase API settings.");
 }
@@ -49,7 +52,7 @@ export const ROLE_META = {
   admin: {
     label: "Admin",
     tagline: "Workspace governance, access controls, and full analytical oversight",
-    accent: "#dc2626",
+    accent: "#1d4ed8",
   },
   analyst: {
     label: "Analyst",
@@ -59,7 +62,7 @@ export const ROLE_META = {
   stakeholder: {
     label: "Stakeholder",
     tagline: "Published analysis, clear business context, and grounded answers",
-    accent: "#0f766e",
+    accent: "#60a5fa",
   },
 };
 

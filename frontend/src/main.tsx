@@ -3,8 +3,9 @@ import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3, Bell, Bot, Check,
   ChevronDown, ChevronRight, CircleHelp, Database, Download, FileBarChart2,
   Eye, EyeOff, FileClock, FilePlus2, Gauge, KeyRound, LayoutDashboard, LockKeyhole,
-  FileText, LogOut, Menu, MessageSquareText, MoreHorizontal, Plus, Search, Send,
+  FileText, LogOut, Menu, MessageSquareText, Moon, MoreHorizontal, Plus, Search, Send,
   Settings2, ShieldCheck, Sparkles, Table2, Upload, Users, X, Trash2, ArchiveRestore,
+  Sun,
 } from "lucide-react";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer,
@@ -195,17 +196,27 @@ const compactMetric = (value: number, currency: boolean) => {
 };
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
 const can = (user: User, capability: string) => user.role === "admin" || user.capabilities.includes(capability);
+type Theme = "light" | "dark";
+
+function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
+  const nextTheme = theme === "dark" ? "light" : "dark";
+  const Icon = theme === "dark" ? Sun : Moon;
+  return <button className="theme-toggle" type="button" onClick={onToggle} aria-label={`Switch to ${nextTheme} mode`} title={`Switch to ${nextTheme} mode`}>
+    <Icon size={16} aria-hidden="true" />
+    <span>{theme === "dark" ? "Light" : "Dark"}</span>
+  </button>;
+}
 
 function Brand() {
   return <div className="brand-lockup">
     <span className="brand-symbol" aria-hidden="true">
-      <svg viewBox="0 0 40 40" fill="none"><path d="M7 29.5 17 9h6l10 20.5h-7.2L20 16.8l-5.8 12.7H7Z" fill="currentColor"/><path d="M13.2 23.8h13.6" stroke="#C9F27A" strokeWidth="2.4" strokeLinecap="round"/></svg>
+      <svg viewBox="0 0 40 40" fill="none"><path d="M7 29.5 17 9h6l10 20.5h-7.2L20 16.8l-5.8 12.7H7Z" fill="currentColor"/><path d="M13.2 23.8h13.6" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round"/></svg>
     </span>
     <span className="brand-word">atlas<span>iq</span></span>
   </div>;
 }
 
-function AuthScreen({ onLogin, signedOut }: { onLogin: (user: User, isNew: boolean) => void; signedOut: boolean }) {
+function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (user: User, isNew: boolean) => void; signedOut: boolean; theme: Theme; onToggleTheme: () => void }) {
   const inviteToken = new URLSearchParams(window.location.search).get("invite") ?? "";
   const [mode, setMode] = useState<"login" | "create">(inviteToken ? "create" : "login");
   const [error, setError] = useState("");
@@ -267,7 +278,7 @@ function AuthScreen({ onLogin, signedOut }: { onLogin: (user: User, isNew: boole
   }}>
     <div className="auth-atmosphere" aria-hidden="true"><span className="auth-pointer-glow" /></div>
     <section className="auth-form-panel" aria-label="Account access">
-      <div className="auth-brand"><Brand /><span className="auth-brand-label"><i /> PRIVATE WORKSPACE</span></div>
+      <div className="auth-brand"><Brand /><div className="auth-brand-tools"><span className="auth-brand-label"><i /> PRIVATE WORKSPACE</span><ThemeToggle theme={theme} onToggle={onToggleTheme} /></div></div>
       <div className="auth-form-wrap" key={mode}>
         <div className="auth-heading">
           <p className="overline">{mode === "login" ? "YOUR WORKSPACE IS READY" : inviteToken ? "WORKSPACE INVITATION" : "A BETTER VIEW STARTS HERE"}</p>
@@ -330,10 +341,10 @@ function EdaCards({ exploratory, metricLabel, formatMetric }: {
   if (!exploratory) return null;
   const { histogram, correlation_matrix: correlations, grouped_summary: groups, word_frequency: words, ngrams, tf_idf_keyphrases: keyphrases, entity_candidates: entities, sentiment_distribution: sentiment } = exploratory;
   return <section className="eda-grid" aria-label="Recommended exploratory analysis">
-    {histogram.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL DISTRIBUTION</p><h2>{metricLabel} histogram</h2></div><span className="tiny-tag">Distribution</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, bottom: 8, left: 4 }}><CartesianGrid stroke="#edf0ea" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "#858f81", fontSize: 9 }} allowDecimals={false} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></article>}
+    {histogram.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL DISTRIBUTION</p><h2>{metricLabel} histogram</h2></div><span className="tiny-tag">Distribution</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, bottom: 8, left: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} allowDecimals={false} /><Tooltip contentStyle={{ borderRadius: 10, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" }} /><Bar dataKey="count" fill="var(--chart-primary)" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></article>}
     {groups.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">CATEGORY × MEASURE</p><h2>Grouped summary</h2></div><span className="tiny-tag">Mean · median · IQR</span></div><div className="table-scroll eda-table"><table><thead><tr><th>Group</th><th>Rows</th><th>Mean</th><th>Median</th><th>IQR</th><th>Std dev</th></tr></thead><tbody>{groups.map((group) => <tr key={group.label}><td>{group.label}</td><td>{fmt.format(group.count)}</td><td>{formatMetric(group.mean)}</td><td>{formatMetric(group.median)}</td><td>{formatMetric(group.iqr)}</td><td>{formatMetric(group.standard_deviation)}</td></tr>)}</tbody></table></div></article>}
     {correlations.length > 1 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL RELATIONSHIPS</p><h2>Correlation heatmap</h2></div><span className="tiny-tag">Pearson r</span></div><div className="table-scroll eda-table"><table className="correlation-table"><thead><tr><th>Field</th>{correlations.map((row) => <th key={row.name}>{row.name}</th>)}</tr></thead><tbody>{correlations.map((row) => <tr key={row.name}><th>{row.name}</th>{row.values.map((cell) => <td key={cell.column} style={cell.value === null ? undefined : { backgroundColor: cell.value >= 0 ? `rgba(111, 151, 70, ${Math.abs(cell.value) * .32})` : `rgba(186, 112, 90, ${Math.abs(cell.value) * .32})` }}>{cell.value === null ? "—" : cell.value.toFixed(2)}</td>)}</tr>)}</tbody></table></div></article>}
-    {words.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">TEXT CORPUS</p><h2>Frequent terms & sentiment</h2></div><span className="tiny-tag">Heuristic NLP</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={words.slice(0, 8)} layout="vertical" margin={{ top: 4, right: 8, bottom: 4, left: 4 }}><XAxis type="number" hide /><YAxis type="category" dataKey="word" width={76} axisLine={false} tickLine={false} tick={{ fill: "#687263", fontSize: 9 }} /><Tooltip /><Bar dataKey="count" fill="#809e52" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div><div className="sentiment-row"><span>Positive <b>{sentiment.positive}</b></span><span>Neutral <b>{sentiment.neutral}</b></span><span>Negative <b>{sentiment.negative}</b></span></div><div className="text-enrichment"><span>Keyphrases: {keyphrases.slice(0, 5).map((item) => item.term).join(", ") || "—"}</span><span>Frequent n-grams: {ngrams.slice(0, 4).map((item) => item.phrase).join(", ") || "—"}</span><span>Entity candidates: {entities.slice(0, 5).map((item) => item.entity).join(", ") || "—"}</span></div></article>}
+    {words.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">TEXT CORPUS</p><h2>Frequent terms & sentiment</h2></div><span className="tiny-tag">Heuristic NLP</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={words.slice(0, 8)} layout="vertical" margin={{ top: 4, right: 8, bottom: 4, left: 4 }}><XAxis type="number" hide /><YAxis type="category" dataKey="word" width={76} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={{ borderRadius: 10, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" }} /><Bar dataKey="count" fill="var(--chart-primary)" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div><div className="sentiment-row"><span>Positive <b>{sentiment.positive}</b></span><span>Neutral <b>{sentiment.neutral}</b></span><span>Negative <b>{sentiment.negative}</b></span></div><div className="text-enrichment"><span>Keyphrases: {keyphrases.slice(0, 5).map((item) => item.term).join(", ") || "—"}</span><span>Frequent n-grams: {ngrams.slice(0, 4).map((item) => item.phrase).join(", ") || "—"}</span><span>Entity candidates: {entities.slice(0, 5).map((item) => item.entity).join(", ") || "—"}</span></div></article>}
   </section>;
 }
 
@@ -380,23 +391,23 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
         <div className="section-heading"><div><p className="overline">PERFORMANCE</p><h2>{`${metricLabel.charAt(0).toUpperCase()}${metricLabel.slice(1)} over time`}</h2></div><span className="tiny-tag"><span /> Verified data</span></div>
         <div className="chart-total">{formatMetric(totalAmount)}<span> tracked</span></div>
         {monthlyData.length > 1 ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={monthlyData} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
-          <defs><linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#92bd57" stopOpacity={0.28} /><stop offset="95%" stopColor="#92bd57" stopOpacity={0.01} /></linearGradient></defs>
-          <CartesianGrid stroke="#e9ece5" vertical={false} />
-          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "#98a095", fontSize: 11 }} dy={10} />
-          <YAxis axisLine={false} tickLine={false} tick={{ fill: "#98a095", fontSize: 11 }} tickFormatter={(value: number) => compactMetric(value, Boolean(insight?.metric_currency))} width={72} />
-          <Tooltip formatter={(value) => [formatMetric(Number(value)), metricLabel]} contentStyle={{ borderRadius: 12, border: "1px solid #e8ebe4", boxShadow: "0 10px 24px #17251d12" }} />
-          <Area type="monotone" dataKey="value" stroke="#739740" strokeWidth={2.5} fill="url(#revenueFill)" activeDot={{ r: 5, fill: "#739740", stroke: "#fff", strokeWidth: 3 }} />
+          <defs><linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--chart-primary)" stopOpacity={0.28} /><stop offset="95%" stopColor="var(--chart-primary)" stopOpacity={0.01} /></linearGradient></defs>
+          <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 11 }} dy={10} />
+          <YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 11 }} tickFormatter={(value: number) => compactMetric(value, Boolean(insight?.metric_currency))} width={72} />
+          <Tooltip formatter={(value) => [formatMetric(Number(value)), metricLabel]} contentStyle={{ borderRadius: 12, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)", boxShadow: "0 10px 24px #17251d12" }} />
+          <Area type="monotone" dataKey="value" stroke="var(--chart-primary)" strokeWidth={2.5} fill="url(#revenueFill)" activeDot={{ r: 5, fill: "var(--chart-primary)", stroke: "var(--paper)", strokeWidth: 3 }} />
         </AreaChart></ResponsiveContainer></div> : <div className="empty-chart">There are not enough dated records for a trend yet.</div>}
         <div className="chart-footnote"><span><span className="legend-dot green" />{metricLabel}</span><span>Monthly {insight?.metric_currency ? "· USD" : ""}</span></div>
       </article>
       <article className="surface-card category-card">
         <div className="section-heading"><div><p className="overline">WHERE IT'S COMING FROM</p><h2>Category mix</h2></div><button className="icon-quiet" onClick={() => onGo("catalog")} aria-label="Open data catalog"><MoreHorizontal size={19} /></button></div>
         {categoryData.length ? <div className="category-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categoryData.slice(0, 5)} layout="vertical" margin={{ left: 4, right: 14, top: 4, bottom: 0 }} barCategoryGap={16}>
-          <CartesianGrid stroke="#edf0ea" horizontal={false} />
+          <CartesianGrid stroke="var(--chart-grid)" horizontal={false} />
           <XAxis type="number" hide />
-          <YAxis type="category" dataKey="label" width={94} axisLine={false} tickLine={false} tick={{ fill: "#666f65", fontSize: 11.5 }} tickFormatter={(label: string) => label.length > 16 ? `${label.slice(0, 15)}…` : label} />
-          <Tooltip formatter={(value) => [formatMetric(Number(value)), metricLabel]} cursor={{ fill: "#f6f7f3" }} contentStyle={{ borderRadius: 12, border: "1px solid #e8ebe4" }} />
-          <Bar dataKey="value" fill="#809e52" radius={[0, 5, 5, 0]} maxBarSize={15} />
+          <YAxis type="category" dataKey="label" width={94} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 11.5 }} tickFormatter={(label: string) => label.length > 16 ? `${label.slice(0, 15)}…` : label} />
+          <Tooltip formatter={(value) => [formatMetric(Number(value)), metricLabel]} cursor={{ fill: "var(--chart-hover)" }} contentStyle={{ borderRadius: 12, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" }} />
+          <Bar dataKey="value" fill="var(--chart-primary)" radius={[0, 5, 5, 0]} maxBarSize={15} />
         </BarChart></ResponsiveContainer></div> : <div className="empty-chart">No category comparison available.</div>}
         <div className="category-foot"><span className="legend-dot green" /> Top category contributes <b>{bestCategory && totalAmount ? `${Math.round(bestCategory.value / totalAmount * 100)}%` : "—"}</b> of tracked {metricLabel}</div>
       </article>
@@ -652,7 +663,7 @@ function Audit({ events }: { events: AuditEvent[] }) {
   </div>;
 }
 
-function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+function AppShell({ user, onSignOut, theme, onToggleTheme }: { user: User; onSignOut: () => void; theme: Theme; onToggleTheme: () => void }) {
   const [view, setView] = useState("overview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
@@ -988,7 +999,7 @@ function AppShell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     </aside>
     {menuOpen && <button className="mobile-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
     <main className="main-shell">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>{user.workspace?.name ?? "Workspace"}</span><ChevronRight size={13} /><b>{currentPage}</b></div></div><div className="topbar-right"><button className="topbar-search" onClick={() => setView("assistant")}><Search size={15} /><span>Ask about your data</span><kbd>⌘ K</kbd></button><span className="topbar-divider" /><span className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span><button className="notification-button" title="Workspace security"><Bell size={17} /><i /></button><span className="top-avatar">{initials(user.name)}</span></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>{user.workspace?.name ?? "Workspace"}</span><ChevronRight size={13} /><b>{currentPage}</b></div></div><div className="topbar-right"><button className="topbar-search" onClick={() => setView("assistant")}><Search size={15} /><span>Ask about your data</span><kbd>⌘ K</kbd></button><ThemeToggle theme={theme} onToggle={onToggleTheme} /><span className="topbar-divider" /><span className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span><button className="notification-button" title="Workspace security"><Bell size={17} /><i /></button><span className="top-avatar">{initials(user.name)}</span></div></header>
       <div className="content-area">{error && <div className="global-error" role="alert"><CircleHelp size={16} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={15} /></button></div>}{content}</div>
     </main>
     {toast && <div className="toast-message"><Check size={16} />{toast}</div>}
@@ -1028,11 +1039,18 @@ function WelcomeTransition({ user, isNew }: { user: User; isNew: boolean }) {
 }
 
 function App() {
+  const [theme, setTheme] = useState<Theme>(() => window.localStorage.getItem("atlasiq-theme") === "light" ? "light" : "dark");
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
   const [fatalError, setFatalError] = useState("");
   const [welcome, setWelcome] = useState<{ user: User; isNew: boolean } | null>(null);
   const [signedOut, setSignedOut] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#090b10" : "#f7f8f5");
+    window.localStorage.setItem("atlasiq-theme", theme);
+  }, [theme]);
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).has("invite")) {
@@ -1073,7 +1091,7 @@ function App() {
 
   if (checking) return <div className="boot-screen"><Brand /><span className="spinner dark" /></div>;
   if (welcome) return <WelcomeTransition user={welcome.user} isNew={welcome.isNew} />;
-  return <>{fatalError && <div className="fatal-alert" role="alert">{fatalError}<button onClick={() => setFatalError("")}><X size={15} /></button></div>}{user ? <AppShell user={user} onSignOut={() => void signOut()} /> : <AuthScreen onLogin={completeAuth} signedOut={signedOut} />}</>;
+  return <>{fatalError && <div className="fatal-alert" role="alert">{fatalError}<button onClick={() => setFatalError("")}><X size={15} /></button></div>}{user ? <AppShell user={user} onSignOut={() => void signOut()} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} /> : <AuthScreen onLogin={completeAuth} signedOut={signedOut} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} />}</>;
 }
 
 import { createRoot } from "react-dom/client";

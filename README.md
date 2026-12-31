@@ -66,7 +66,7 @@ npm test
 npm start
 ```
 
-Open `http://127.0.0.1:3000`. For frontend hot reload, run `npm run api:dev` and `npm run dev` in separate terminals, then open `http://127.0.0.1:5173`.
+Open `http://127.0.0.1:3000`. For frontend hot reload, run `npm run api:dev` and `npm run dev` in separate terminals, then open `http://127.0.0.1:5173`. The Vite frontend always uses port `5173` and exits with an error if that port is occupied; it will not silently move to `5174`. The Node API uses `PORT` (default `3000`), and Vite proxies `/api` and `/health` to that same API port. In production, the Node server serves both the built frontend and API on port `3000`.
 
 The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. The check command validates Node syntax and performs the strict frontend TypeScript check.
 
@@ -74,7 +74,7 @@ Uploads have no cumulative count limit: users can repeatedly import the same or 
 
 ## Environment configuration
 
-Copy `.env.example` to `.env` for local configuration. The API reads these values on startup. Keep the file outside source control; `.env` and `.env.*` are ignored, and `.env.example` contains placeholders only.
+Copy `.env.example` to `.env` for local configuration. The API reads these values on startup; Vite reads `PORT` only to configure its local API proxy. The frontend dev server port remains fixed at `5173`. Keep `.env` outside source control; `.env` and `.env.*` are ignored, and `.env.example` contains placeholders only.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
