@@ -1,0 +1,113 @@
+:root {
+  --glass-surface: color-mix(in srgb, var(--paper) 96%, transparent);
+  --glass-border: color-mix(in srgb, var(--line) 82%, transparent);
+  --glass-sheen: rgb(255 255 255 / 56%);
+  --glass-elevation:
+    0 10px 26px color-mix(in srgb, var(--shadow-color) 72%, transparent),
+    inset 0 1px 0 var(--glass-sheen);
+  --glass-blur: 12px;
+}
+
+:root[data-theme="dark"] {
+  --glass-sheen: rgb(255 255 255 / 9%);
+}
+
+.app-frame .topbar,
+.app-frame .sidebar {
+  border-color: var(--glass-border);
+  background: var(--glass-surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(115%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(115%);
+}
+
+html[data-theme] :is(
+  .app-frame .surface-card,
+  .app-frame .metric-card,
+  .app-frame .report-card,
+  .app-frame .role-summary-card,
+  .app-frame .catalog-summary,
+  .executive-dashboard .executive-panel,
+  .executive-dashboard .executive-kpi,
+  .executive-dashboard .executive-banner,
+  .analysis-panel,
+  .legal-document,
+  .detail-modal,
+  .upload-review-modal
+) {
+  border-color: var(--glass-border);
+  background-color: var(--glass-surface);
+  box-shadow: var(--glass-elevation);
+}
+
+.app-frame .modal-backdrop {
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+:is(.button[data-button-variant], .theme-toggle, .notification-button, .mobile-menu, .account-eye) {
+  position: relative;
+  isolation: isolate;
+}
+
+:is(.button[data-button-variant], .theme-toggle, .notification-button, .mobile-menu, .account-eye)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle, color-mix(in srgb, currentColor 18%, transparent), transparent 70%);
+  opacity: 0;
+  transform: scale(.35);
+  content: "";
+  pointer-events: none;
+}
+
+@keyframes liquid-ripple {
+  to { opacity: .46; transform: scale(1.18); }
+}
+
+@keyframes liquid-loader {
+  0% { opacity: .72; transform: rotate(0deg) scale(.84); }
+  50% { opacity: 1; transform: rotate(180deg) scale(1); }
+  100% { opacity: .72; transform: rotate(360deg) scale(.84); }
+}
+
+@keyframes liquid-success-pop {
+  0% { opacity: 0; transform: scale(.62); }
+  72% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button[data-button-variant] {
+    transition: transform 180ms cubic-bezier(.2,.8,.2,1), opacity 180ms ease;
+  }
+  .button[data-button-variant]:hover:not(:disabled) {
+    transform: translateY(-1px) scale(1.015);
+  }
+  .button[data-button-variant]:active:not(:disabled) {
+    transform: scale(.96);
+  }
+  :is(.button[data-button-variant], .theme-toggle, .notification-button, .mobile-menu, .account-eye):active:not(:disabled)::before {
+    animation: liquid-ripple 220ms ease-out;
+  }
+  .button-loader { animation: liquid-loader 760ms ease-in-out infinite; }
+  :is(.toast-message, .profile-saved) > svg { animation: liquid-success-pop 240ms cubic-bezier(.16,1,.3,1) both; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-frame .topbar,
+  .app-frame .sidebar,
+  .button[data-button-variant] {
+    transition: none;
+  }
+  .button[data-button-variant]:hover:not(:disabled) { transform: none; }
+  .button[data-button-variant]:active:not(:disabled) { transform: scale(.98); }
+  :is(.button[data-button-variant], .theme-toggle, .notification-button, .mobile-menu, .account-eye)::before {
+    animation: none !important;
+    opacity: 0;
+  }
+  .button-loader,
+  :is(.toast-message, .profile-saved) > svg {
+    animation: none !important;
+  }
+}

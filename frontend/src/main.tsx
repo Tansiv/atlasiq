@@ -17,6 +17,7 @@ import "./workspaceInteractions.css";
 import "./workspacePresentation.css";
 import "./accountAccess.css";
 import "./theme.css";
+import "./liquidGlass.css";
 import { workspacePriorities } from "./workspaceModel";
 import { useTableMotion, useNavigationPill, useWorkspaceMotion } from "./workspaceMotion";
 import { validateProfileChanges } from "./profileValidation";

@@ -96,3 +96,4 @@ Shared search controls and workspace presentation tokens are implemented. Remove
 
 - Added motion to session startup, workspace loading, login, and sign-out feedback, with reduced-motion support.
 - Refined sign-in hierarchy, input readability and touch targets, corrected consent-label alignment, and layered the existing preview with restrained CSS depth in light and dark themes. Added browser regression coverage for consent alignment, responsive layouts, reduced motion, and dark placeholder contrast.
+- Added the shared liquid-glass styling layer with lightly frosted workspace chrome and modal overlays, legible unblurred chart surfaces, and reduced-motion-aware button press/ripple, hover, loading, and success feedback.
