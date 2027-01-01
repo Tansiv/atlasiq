@@ -8,6 +8,48 @@ const GEMINI_PORT = 3679;
 const GEMINI_BASE = `http://127.0.0.1:${GEMINI_PORT}`;
 const cookieOf = (response) => (response.headers.get("set-cookie") ?? "").split(";")[0];
 
+function jpegFixture() {
+  const segment = (marker, payload) => Buffer.concat([
+    Buffer.from([0xff, marker, (payload.length + 2) >> 8, (payload.length + 2) & 0xff]),
+    payload,
+  ]);
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    segment(0xe0, Buffer.from("JFIF")),
+    segment(0xc0, Buffer.alloc(9)),
+    segment(0xda, Buffer.alloc(6)),
+    Buffer.from([0x11, 0x22, 0xff, 0xd9]),
+  ]);
+}
+
+function pngFixture() {
+  const chunk = (type, payload) => {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(payload.length, 0);
+    header.write(type, 4, 4, "ascii");
+    return Buffer.concat([header, payload, Buffer.alloc(4)]);
+  };
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", Buffer.alloc(13)),
+    chunk("IDAT", Buffer.from([1])),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function webpFixture() {
+  const imageChunk = Buffer.alloc(10);
+  imageChunk.write("VP8 ", 0, 4, "ascii");
+  imageChunk.writeUInt32LE(2, 4);
+  imageChunk[8] = 1;
+  imageChunk[9] = 2;
+  const body = Buffer.concat([Buffer.from("WEBP"), imageChunk]);
+  const riff = Buffer.alloc(8);
+  riff.write("RIFF", 0, 4, "ascii");
+  riff.writeUInt32LE(body.length, 4);
+  return Buffer.concat([riff, body]);
+}
+
 async function requestAt(base, path, { method = "GET", cookie = "", body, csrf = true } = {}) {
   const headers = {};
   if (csrf) headers["X-Requested-With"] = "AtlasIQ";
@@ -84,6 +126,8 @@ try {
     assert.equal(page.status, 200);
     assert.match(html, /Decision intelligence/i);
     assert.equal(page.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), true);
+    assert.match(page.headers.get("content-security-policy") ?? "", /img-src[^;]*\bblob:/);
+    assert.doesNotMatch(page.headers.get("content-security-policy") ?? "", /img-src[^;]*https?:/);
     const script = html.match(/src="([^"]+\.js)"/);
     assert.ok(script, "Vite JavaScript bundle is present");
     assert.equal((await fetch(new URL(script[1], BASE))).status, 200);
@@ -174,6 +218,111 @@ try {
     const updatedLogin = await req("/api/auth/login", { method: "POST", body: { email: "owner@northstar.test", password: "WorkspaceSecure456!" } });
     assert.equal(updatedLogin.status, 200);
     adminCookie = cookieOf(updatedLogin);
+  });
+
+  await test("Profile avatars validate, persist, replace, and remove atomically", async () => {
+    const pngBytes = pngFixture();
+    const jpegBytes = jpegFixture();
+    const webpBytes = webpFixture();
+    const png = `data:image/png;base64,${pngBytes.toString("base64")}`;
+    const jpeg = `data:image/jpeg;base64,${jpegBytes.toString("base64")}`;
+    const webp = `data:image/webp;base64,${webpBytes.toString("base64")}`;
+    const me = async () => (await req("/api/auth/me", { cookie: adminCookie })).json.user;
+    const auditActions = async () => (await req("/api/audit", { cookie: adminCookie })).json.events
+      .filter((event) => event.actor_email === "owner@northstar.test")
+      .map((event) => event.action);
+
+    const current = await me();
+    assert.equal(current.avatar_url, "");
+
+    const avatarOnly = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: current.name, avatar_url: png } });
+    assert.equal(avatarOnly.status, 200);
+    assert.equal(avatarOnly.json.user.avatar_url, png);
+    assert.equal((await me()).avatar_url, png);
+    let beforeAvatarAudit = await auditActions();
+    const avatarAudit = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: current.name, avatar_url: jpeg } });
+    assert.equal(avatarAudit.status, 200);
+    assert.equal((await me()).avatar_url, jpeg);
+    const afterAvatarAudit = await auditActions();
+    assert.equal(afterAvatarAudit.filter((action) => action === "auth.avatar_updated").length, beforeAvatarAudit.filter((action) => action === "auth.avatar_updated").length + 1);
+    assert.equal(afterAvatarAudit.filter((action) => action === "auth.profile_updated").length, beforeAvatarAudit.filter((action) => action === "auth.profile_updated").length);
+    assert.equal((await me()).avatar_url, jpeg);
+
+    const remove = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: current.name, avatar_url: "" } });
+    assert.equal(remove.status, 200);
+    assert.equal((await me()).avatar_url, "");
+
+    const gif = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: current.name, avatar_url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" } });
+    assert.equal(gif.status, 400);
+    assert.equal(gif.json.error.code, "INVALID_AVATAR");
+    const mimeMismatch = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: current.name, avatar_url: `data:image/png;base64,${jpegBytes.toString("base64")}` } });
+    assert.equal(mimeMismatch.status, 400);
+    assert.equal(mimeMismatch.json.error.code, "INVALID_AVATAR");
+    const nonDataUrl = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: current.name, avatar_url: "https://example.com/avatar.png" } });
+    assert.equal(nonDataUrl.status, 400);
+    assert.equal(nonDataUrl.json.error.code, "INVALID_AVATAR");
+    const oversized = await req("/api/auth/profile", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { name: current.name, avatar_url: `data:image/png;base64,${Buffer.concat([pngBytes, Buffer.alloc(600 * 1024, 0x20)]).toString("base64")}` },
+    });
+    assert.equal(oversized.status, 400);
+    assert.equal(oversized.json.error.code, "AVATAR_TOO_LARGE");
+
+    const rejected = await req("/api/auth/profile", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { name: "Must Not Apply", avatar_url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" },
+    });
+    assert.equal(rejected.status, 400);
+    const afterRejection = await me();
+    assert.equal(afterRejection.name, current.name);
+    assert.equal(afterRejection.avatar_url, "");
+
+    const noNameAvatar = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { avatar_url: png } });
+    assert.equal(noNameAvatar.status, 200);
+    const noNameMe = await me();
+    assert.equal(noNameMe.name, current.name);
+    assert.equal(noNameMe.avatar_url, png);
+
+    const combined = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: "Avatar Combined", avatar_url: webp } });
+    assert.equal(combined.status, 200);
+    assert.equal((await me()).name, "Avatar Combined");
+    assert.equal((await me()).avatar_url, webp);
+    beforeAvatarAudit = await auditActions();
+    const combinedAudit = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { name: "Avatar Combined Two", avatar_url: png } });
+    assert.equal(combinedAudit.status, 200);
+    const afterCombinedAudit = await auditActions();
+    assert.equal(afterCombinedAudit.filter((action) => action === "auth.profile_updated").length, beforeAvatarAudit.filter((action) => action === "auth.profile_updated").length + 1);
+    assert.equal(afterCombinedAudit.filter((action) => action === "auth.avatar_updated").length, beforeAvatarAudit.filter((action) => action === "auth.avatar_updated").length);
+  });
+
+  await test("Profile updates are session-scoped and persist plain-text bio", async () => {
+    const victim = await req("/api/auth/register", {
+      method: "POST",
+      body: { name: "Separate User", email: "separate@other.test", password: "WorkspaceSecure456!", workspace_name: "Separate Workspace" },
+    });
+    assert.equal(victim.status, 201);
+    const victimCookie = cookieOf(victim);
+    const victimId = victim.json.user.id;
+
+    const before = (await req("/api/auth/me", { cookie: victimCookie })).json.user;
+    const updated = await req("/api/auth/profile", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { user_id: victimId, name: "Workspace\u0000 Lead", bio: "Analytics & <script>alert(1)</script>" },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.json.user.id, adminUserId);
+    assert.equal(updated.json.user.name, "Workspace Lead");
+    assert.equal(updated.json.user.bio, "Analytics & <script>alert(1)</script>");
+    assert.equal((await req("/api/auth/me", { cookie: victimCookie })).json.user.name, before.name);
+    assert.equal((await req("/api/auth/me", { cookie: victimCookie })).json.user.bio, "");
+    assert.equal((await req("/api/auth/profile", { method: "PATCH", body: { name: "No session" } })).status, 401);
+
+    const tooLongBio = await req("/api/auth/profile", { method: "PATCH", cookie: adminCookie, body: { bio: "x".repeat(281) } });
+    assert.equal(tooLongBio.status, 400);
+    assert.equal(tooLongBio.json.error.code, "INVALID_PROFILE_BIO");
   });
 
   await test("Analysts can upload, combine, and query only workspace-provided data", async () => {

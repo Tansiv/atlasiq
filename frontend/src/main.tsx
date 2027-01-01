@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3, Bell, Bot, Check,
   ChevronDown, ChevronRight, CircleHelp, Database, Download, FileBarChart2,
@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import "@fontsource-variable/manrope";
 import "./styles.css";
+import { validateProfileChanges } from "./profileValidation";
 
 type Role = "admin" | "analyst" | "stakeholder";
 type ViewId = "overview" | "catalog" | "sql" | "reports" | "assistant" | "team" | "audit" | "profile";
@@ -25,6 +26,8 @@ type User = {
   id: string;
   email: string;
   name: string;
+  avatar_url: string;
+  bio: string;
   role: Role;
   role_meta: { label: string; tagline: string };
   capabilities: string[];
@@ -258,6 +261,54 @@ const compactMetric = (value: number, currency: boolean) => {
   return currency ? money(value) : fmt.format(value);
 };
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const AVATAR_SIZE = 256;
+
+function readAvatarFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      reject(new Error("Choose a PNG, JPEG, or WebP image."));
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      reject(new Error("Image must be 2 MB or smaller."));
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = AVATAR_SIZE;
+        canvas.height = AVATAR_SIZE;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Image processing is unavailable in this browser.");
+        const scale = Math.max(AVATAR_SIZE / image.width, AVATAR_SIZE / image.height);
+        const width = Math.round(image.width * scale);
+        const height = Math.round(image.height * scale);
+        context.drawImage(image, (AVATAR_SIZE - width) / 2, (AVATAR_SIZE - height) / 2, width, height);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      } catch (reason) {
+        reject(reason instanceof Error ? reason : "That image could not be processed.");
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("That image could not be read."));
+    };
+    image.src = objectUrl;
+  });
+}
+
+function Avatar({ name, src, className }: { name: string; src: string; className?: string }) {
+  const [failed, setFailed] = useState(!src);
+  useEffect(() => { setFailed(!src); }, [src]);
+  return <span className={className}>
+    {src && !failed ? <img className="profile-avatar-img" src={src} alt="" aria-hidden="true" onError={() => setFailed(true)} /> : initials(name)}
+  </span>;
+}
 const can = (user: User, capability: string) => user.capabilities.includes(capability);
 const viewCapabilities: Partial<Record<ViewId, string>> = {
   catalog: "dataset:read",
@@ -290,6 +341,108 @@ function Brand() {
     </span>
     <span className="brand-word">atlas<span>iq</span></span>
   </div>;
+}
+
+function ConsentCheckbox({ name = "privacy_consent", id }: { name?: string; id: string }) {
+  return <label className="consent-checkbox" htmlFor={id}>
+    <input id={id} name={name} type="checkbox" required />
+    <span>I agree to the <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a> and <a href="/terms" target="_blank" rel="noopener noreferrer">Terms</a>, and consent to processing my submitted information.</span>
+  </label>;
+}
+
+function LegalFooter() {
+  return <footer className="legal-footer">
+    <span>AtlasIQ</span>
+    <nav aria-label="Legal">
+      <a href="/privacy-policy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/cookie-policy">Cookies</a>
+      <a href="/legal-notice">Legal notice</a>
+    </nav>
+  </footer>;
+}
+
+const LEGAL_PAGES: Record<string, { title: string; eyebrow: string }> = {
+  "/privacy-policy": { title: "Privacy Policy", eyebrow: "HOW ATLASIQ HANDLES INFORMATION" },
+  "/terms": { title: "Terms & Conditions", eyebrow: "USE OF THE ATLASIQ SERVICE" },
+  "/cookie-policy": { title: "Cookie Policy", eyebrow: "COOKIE AND LOCAL STORAGE DISCLOSURE" },
+  "/legal-notice": { title: "Legal Notice", eyebrow: "BUSINESS AND LEGAL INFORMATION" },
+};
+
+function LegalPage({ path }: { path: string }) {
+  const page = LEGAL_PAGES[path] ?? LEGAL_PAGES["/privacy-policy"];
+  return <main className="legal-page">
+    <div className="legal-page-header">
+      <Brand />
+      <a className="button button-light" href="/">Back to AtlasIQ</a>
+    </div>
+    <article className="surface-card legal-document">
+      <p className="overline">{page.eyebrow}</p>
+      <h1>{page.title}</h1>
+      {path === "/privacy-policy" && <>
+        <p>AtlasIQ processes account and workspace information only as needed to provide the service.</p>
+        <h2>Information we collect</h2>
+        <ul>
+          <li>Account details such as name, work email, password, role, workspace name, and optional profile image.</li>
+          <li>Workspace datasets, reports, SQL queries, assistant questions, reference notes, audit events, and invitation records.</li>
+          <li>Security and session records used to enforce authentication and workspace access.</li>
+        </ul>
+        <h2>How information is used</h2>
+        <p>Information is used for authentication, role-based access, dataset analysis, report generation, workspace administration, security, and service support. Access is workspace-scoped and server-enforced.</p>
+        <h2>Processors and storage</h2>
+        <ul>
+          <li><b>Supabase</b>, only if configured, stores the application state snapshot described in the repository. Supabase may receive account, workspace, dataset, report, and audit state.</li>
+          <li><b>Google Gemini</b>, only if <code>GEMINI_API_KEY</code> is configured, may receive assistant questions, retrieved workspace note excerpts, and evidence summaries. It is not used for the evidence-only mode.</li>
+          <li>The application also uses an HttpOnly, SameSite=Strict session cookie and process-local session records. Production sessions may also require Secure cookies.</li>
+        </ul>
+        <h2>Your choices and rights</h2>
+        <p>Subject to applicable law, you may request access, correction, deletion, restriction, or export of personal information, and may withdraw optional consent. Submit requests to <a href="mailto:[PLACEHOLDER: PRIVACY_CONTACT_EMAIL]">[PLACEHOLDER: PRIVACY_CONTACT_EMAIL]</a>. Verification and response periods may vary by jurisdiction.</p>
+        <h2>Retention and security</h2>
+        <p>Data is retained while required for the workspace or an applicable request. Passwords must use the configured secure authentication controls. Uploaded files and derived records are subject to workspace deletion and retention settings.</p>
+        <h2>International transfers</h2>
+        <p>Where Supabase or Gemini processes data outside your jurisdiction, applicable transfer and contractual safeguards must be configured before production use.</p>
+      </>}
+      {path === "/terms" && <>
+        <p>By creating or using an AtlasIQ workspace, you agree to use the service lawfully and maintain accurate account and workspace information.</p>
+        <h2>Acceptable use</h2>
+        <p>You must not use the service for unlawful, malicious, deceptive, unauthorized, or rights-infringing purposes. You may not bypass role controls, attempt unauthorized access, upload malware, disrupt availability, or submit content you lack permission to process.</p>
+        <h2>Workspace data and intellectual property</h2>
+        <p>You retain rights in data and content you submit, subject to permissions necessary to operate AtlasIQ. AtlasIQ retains its software and product rights. Users must avoid uploading confidential or third-party data unless authorized for that use.</p>
+        <h2>Analysis and operational use</h2>
+        <p>Reports and assistant output are informational and evidence-oriented. Users are responsible for validation, judgment, professional review, and decisions made using the service. No output is guaranteed to be complete or suitable for a particular purpose.</p>
+        <h2>Availability and liability</h2>
+        <p>The service is provided as available. To the maximum extent permitted by law, AtlasIQ is not liable for indirect, incidental, special, consequential, or punitive damages, or for loss of data or profits arising from use.</p>
+        <h2>Governing law and disputes</h2>
+        <p>These terms are governed by <b>[PLACEHOLDER: JURISDICTION]</b>. Disputes will be handled through <b>[PLACEHOLDER: DISPUTE_RESOLUTION_PROCESS]</b>, subject to mandatory consumer or other non-waivable law.</p>
+      </>}
+      {path === "/cookie-policy" && <>
+        <p>AtlasIQ does not currently load advertising, analytics, or marketing trackers in the frontend. The following storage items are used:</p>
+        <h2>Strictly necessary</h2>
+        <ul>
+          <li><code>atlasiq_session</code> — HttpOnly authentication cookie, SameSite=Strict; expires with the configured session TTL.</li>
+          <li><code>atlasiq-theme</code> — localStorage preference for dark or light appearance. It does not track users or transmit analytics.</li>
+        </ul>
+        <h2>Analytics</h2>
+        <p>None currently used.</p>
+        <h2>Marketing</h2>
+        <p>None currently used.</p>
+        <h2>Consent</h2>
+        <p>If analytics, marketing, or embedded third-party content is added, it must remain blocked until the visitor has granted an appropriate category-specific choice.</p>
+      </>}
+      {path === "/legal-notice" && <>
+        <dl className="legal-details">
+          <div><dt>Legal entity name</dt><dd>[PLACEHOLDER: LEGAL_ENTITY_NAME]</dd></div>
+          <div><dt>Registered address</dt><dd>[PLACEHOLDER: REGISTERED_ADDRESS]</dd></div>
+          <div><dt>Support email</dt><dd>[PLACEHOLDER: SUPPORT_EMAIL]</dd></div>
+          <div><dt>Privacy contact</dt><dd>[PLACEHOLDER: PRIVACY_CONTACT_EMAIL]</dd></div>
+          <div><dt>Registration number</dt><dd>[PLACEHOLDER: COMPANY_REGISTRATION_NUMBER]</dd></div>
+          <div><dt>Tax ID / VAT</dt><dd>[PLACEHOLDER: TAX_ID_OR_VAT_NUMBER]</dd></div>
+          <div><dt>Jurisdiction</dt><dd>[PLACEHOLDER: JURISDICTION]</dd></div>
+        </dl>
+      </>}
+    </article>
+    <LegalFooter />
+  </main>;
 }
 
 function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (user: User, isNew: boolean) => void; signedOut: boolean; theme: Theme; onToggleTheme: () => void }) {
@@ -364,13 +517,14 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
           {mode === "login" && <div className="auth-options"><label className="remember-option"><input type="checkbox" name="remember" /><span>Remember me</span></label><button type="button" className="forgot-link" aria-expanded={showResetHelp} onClick={() => setShowResetHelp((shown) => !shown)}>Forgot password?</button></div>}
           {showResetHelp && <p className="auth-inline-help" role="status">Password recovery is managed by your workspace Admin. Ask them to help restore access.</p>}
           {error && <div className="form-alert" role="alert">{error}</div>}
+          <ConsentCheckbox id="auth-privacy-consent" />
           <button className="button button-dark auth-submit" disabled={busy || Boolean(inviteToken && !invitation)}>{busy ? <><span className="spinner" />{mode === "login" ? "Signing in…" : "Setting things up…"}</> : mode === "login" ? "Sign in" : inviteToken ? "Join workspace" : "Create account"}<ArrowRight size={17} /></button>
         </form>
         {!inviteToken && <p className="auth-mode-prompt">{mode === "login" ? "New to AtlasIQ?" : "Already have an account?"}<button type="button" onClick={() => { setMode(mode === "login" ? "create" : "login"); setError(""); setShowPassword(false); }}>{mode === "login" ? "Create your workspace" : "Sign in"}</button></p>}
-        <p className="auth-terms">By continuing, you agree to use workspace data responsibly. Access is protected and activity is audited.</p>
+        <p className="auth-terms">Use workspace data responsibly. Access is protected and activity is audited.</p>
         <div className="auth-assurance"><KeyRound size={14} /> Protected session <span /> Workspace roles <span /> Audited access</div>
       </div>
-      <p className="auth-legal">AtlasIQ · Decision intelligence for your team</p>
+      <p className="auth-legal">AtlasIQ · Decision intelligence for your team · <a href="/privacy-policy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/cookie-policy">Cookies</a> · <a href="/legal-notice">Legal notice</a></p>
     </section>
     <aside className="auth-showcase" aria-label="AtlasIQ product features">
       <div className="showcase-top"><span className="showcase-brand"><span className="showcase-mark"><Activity size={17} /></span> BUILT FOR BETTER DECISIONS</span><span className="showcase-live"><i /> YOUR WORKSPACE</span></div>
@@ -737,8 +891,9 @@ function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeD
   userName: string; onClear: () => void;
 }) {
   const [question, setQuestion] = useState("");
+  const [assistantConsent, setAssistantConsent] = useState(false);
   const experience = assistantExperience[role];
-  const send = (event: FormEvent) => { event.preventDefault(); if (!question.trim() || busy) return; onAsk(question.trim()); setQuestion(""); };
+  const send = (event: FormEvent) => { event.preventDefault(); if (!assistantConsent || !question.trim() || busy) return; onAsk(question.trim()); setQuestion(""); };
   return <div className="page-enter assistant-page">
     <div className="page-title-row"><div><p className="overline">{experience.eyebrow}</p><h1>{experience.heading}</h1><p className="page-lede">{experience.lede}</p></div><span className="ai-ready"><span /> {busy ? experience.busy : experience.scope}</span></div>
     {hasData ? <div className="assistant-layout">
@@ -752,8 +907,12 @@ function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeD
           </div>)}
           {busy && <div className="thinking"><span /><span /><span /> {experience.busy}</div>}
         </div>
-        {!messages.length && <div className="suggestion-row">{experience.suggestions.map((suggestion) => <button key={suggestion} onClick={() => onAsk(suggestion)}>{suggestion}<ArrowRight size={13} /></button>)}</div>}
-        <form className="message-compose" onSubmit={send}><input aria-label={`Ask the ${roleLabels[role]} assistant`} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={experience.placeholder} maxLength={1000} /><button className="send-button" disabled={!question.trim() || busy} aria-label="Send question"><Send size={17} /></button></form>
+        {!messages.length && <div className="suggestion-row">{experience.suggestions.map((suggestion) => <button key={suggestion} disabled={!assistantConsent} onClick={() => onAsk(suggestion)}>{suggestion}<ArrowRight size={13} /></button>)}</div>}
+        <label className="consent-checkbox assistant-consent">
+          <input type="checkbox" checked={assistantConsent} onChange={(event) => setAssistantConsent(event.target.checked)} />
+          <span>I consent to this question and permitted workspace context being processed, including Gemini processing only when configured. Review the <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
+        </label>
+        <form className="message-compose" onSubmit={send}><input aria-label={`Ask the ${roleLabels[role]} assistant`} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={experience.placeholder} maxLength={1000} /><button className="send-button" disabled={!assistantConsent || !question.trim() || busy} aria-label="Send question"><Send size={17} /></button></form>
         <p className="ai-disclaimer"><LockKeyhole size={12} /> Raw dataset rows are not sent to the LLM. Retrieved workspace notes may be sent when Gemini is configured. Check answers against cited evidence.</p>
       </section>
       <aside className="assistant-side">
@@ -792,6 +951,7 @@ function KnowledgeLibrary({ documents, canManage, busy, onAdd, onDelete }: {
       <label>Source<input name="source" maxLength={160} placeholder="Policy handbook or meeting notes" /></label>
       <label>Content<textarea name="content" required minLength={40} maxLength={100000} rows={5} placeholder="Paste approved workspace guidance or reference text (40–100,000 characters)." /></label>
       <p className="invite-help"><LockKeyhole size={14} /> With Gemini enabled, retrieved note excerpts are sent to Gemini with each question. Avoid confidential material unless your data policy allows it.</p>
+      <ConsentCheckbox id="knowledge-privacy-consent" name="knowledge_consent" />
       <button className="button button-dark" disabled={busy}><Plus size={15} />{busy ? "Adding…" : "Add to workspace knowledge"}</button>
     </form>}
   </section>;
@@ -818,6 +978,13 @@ function Team({ members, user, onRoleChange, busy, onNotify }: { members: TeamMe
   const [inviteToken, setInviteToken] = useState("");
   const [inviteError, setInviteError] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setInviteOpen(false);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, []);
   const inviteUrl = `${window.location.origin}/?invite=${encodeURIComponent(inviteToken)}`;
   const visibleMembers = useMemo(() => {
     const normalizedQuery = memberQuery.trim().toLowerCase();
@@ -851,7 +1018,7 @@ function Team({ members, user, onRoleChange, busy, onNotify }: { members: TeamMe
       {visibleMembers.map((member) => <tr key={member.id}><td><div className="member-name"><span className="member-avatar">{initials(member.name)}</span><b>{member.name}{member.id === user.id && <i>YOU</i>}</b></div></td><td>{member.email}</td><td><span className={`member-role ${member.role}`}>{roleLabels[member.role]}</span></td><td><select value={member.role} disabled={member.id === user.id || busy === member.id} onChange={(event) => onRoleChange(member.id, event.target.value as Role)} aria-label={`Set ${member.name}'s role`}>{(["admin", "analyst", "stakeholder"] as Role[]).map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}</select></td></tr>)}
     </tbody></table></div></section>
     <div className="security-callout"><LockKeyhole size={17} /><span><b>Role changes are deliberate.</b> Only workspace Admins can update teammate permissions. Your own Admin access cannot be removed here.</span></div>
-    {inviteOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setInviteOpen(false); }}><section className="surface-card detail-modal combine-modal" role="dialog" aria-modal="true" aria-labelledby="invite-title"><div className="modal-header"><div><p className="overline">GROW YOUR WORKSPACE</p><h2 id="invite-title">{inviteToken ? "Invitation ready" : "Invite a teammate"}</h2></div><button className="icon-quiet" onClick={() => setInviteOpen(false)} aria-label="Close"><X size={18} /></button></div>{inviteToken ? <div className="invite-result"><p>Your invite is limited to <b>{inviteEmail}</b> as <b>{roleLabels[inviteRole]}</b> and expires in 48 hours. Share it through a trusted channel.</p><label>Private invitation link<input readOnly value={inviteUrl} onFocus={(event) => event.currentTarget.select()} /></label><div className="row-actions"><button className="button button-dark" onClick={copyInvite}><KeyRound size={15} /> Copy invite link</button><button className="button button-light" onClick={() => setInviteOpen(false)}>Done</button></div></div> : <form className="combine-form" onSubmit={createInvite}><label>Teammate's work email<input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@company.com" /></label><label>Workspace role<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)}><option value="analyst">Analyst · Analyze and publish reports</option><option value="stakeholder">Stakeholder · View reports and ask questions</option></select></label><p className="invite-help"><LockKeyhole size={14} /> This single-use invitation expires after 48 hours. Admin access can only be assigned from Team & access.</p>{inviteError && <div className="form-alert" role="alert">{inviteError}</div>}<button className="button button-dark full-button" disabled={inviteBusy}>{inviteBusy ? <span className="spinner" /> : <Plus size={15} />}{inviteBusy ? "Creating invite…" : "Create secure invite"}</button></form>}</section></div>}
+    {inviteOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setInviteOpen(false); }}><section className="surface-card detail-modal combine-modal" role="dialog" aria-modal="true" aria-labelledby="invite-title"><div className="modal-header"><div><p className="overline">GROW YOUR WORKSPACE</p><h2 id="invite-title">{inviteToken ? "Invitation ready" : "Invite a teammate"}</h2></div><button className="icon-quiet" onClick={() => setInviteOpen(false)} aria-label="Close"><X size={18} /></button></div>{inviteToken ? <div className="invite-result"><p>Your invite is limited to <b>{inviteEmail}</b> as <b>{roleLabels[inviteRole]}</b> and expires in 48 hours. Share it through a trusted channel.</p><label>Private invitation link<input aria-label="Private invitation link" readOnly value={inviteUrl} onFocus={(event) => event.currentTarget.select()} /></label><div className="row-actions"><button className="button button-dark" onClick={copyInvite}><KeyRound size={15} /> Copy invite link</button><button className="button button-light" onClick={() => setInviteOpen(false)}>Done</button></div></div> : <form className="combine-form" onSubmit={createInvite}><label>Teammate's work email<input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@company.com" /></label><label>Workspace role<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)}><option value="analyst">Analyst · Analyze and publish reports</option><option value="stakeholder">Stakeholder · View reports and ask questions</option></select></label><p className="invite-help"><LockKeyhole size={14} /> This single-use invitation expires after 48 hours. Admin access can only be assigned from Team & access.</p><label className="consent-checkbox"><input type="checkbox" name="invite_consent" required /><span>I have permission to invite this person and consent to their email being processed for this workspace invitation under the <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span></label>{inviteError && <div className="form-alert" role="alert">{inviteError}</div>}<button className="button button-dark full-button" disabled={inviteBusy}>{inviteBusy ? <span className="spinner" /> : <Plus size={15} />}{inviteBusy ? "Creating invite…" : "Create secure invite"}</button></form>}</section></div>}
   </div>;
 }
 
@@ -876,6 +1043,12 @@ function AccessDenied({ onBack }: { onBack: () => void }) {
 
 function ProfileView({ user, theme, onToggleTheme, onSaved }: { user: User; theme: Theme; onToggleTheme: () => void; onSaved: (user: User) => void }) {
   const [name, setName] = useState(user.name);
+  const [bio, setBio] = useState(user.bio ?? "");
+  const [avatarUrl, setAvatarUrl] = useState(user.avatar_url ?? "");
+  const [avatarPreview, setAvatarPreview] = useState("");
+  const [avatarRemoved, setAvatarRemoved] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -884,24 +1057,61 @@ function ProfileView({ user, theme, onToggleTheme, onSaved }: { user: User; them
   const [error, setError] = useState("");
 
   useEffect(() => setName(user.name), [user.name]);
+  useEffect(() => setBio(user.bio ?? ""), [user.bio]);
+  useEffect(() => setAvatarUrl(user.avatar_url ?? ""), [user.avatar_url]);
+
+  const displayedAvatar = avatarRemoved ? "" : avatarPreview || avatarUrl;
+  const memberSince = user.created_at ? new Date(user.created_at).toLocaleDateString() : "";
+
+  const onSelectAvatar = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    setAvatarError("");
+    setAvatarBusy(true);
+    try {
+      setAvatarPreview(await readAvatarFile(file));
+      setAvatarRemoved(false);
+    } catch (reason) {
+      setAvatarError(reason instanceof Error ? reason.message : "That image could not be used.");
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
     setSaved(false);
-    if (newPassword && newPassword !== confirmPassword) {
-      setError("New passwords do not match.");
+    const validation = validateProfileChanges({ name, bio, currentPassword, newPassword, confirmPassword });
+    if (!validation.ok) {
+      setError(validation.message);
       return;
     }
+    const optimisticUser = { ...user, name: name.trim(), bio: bio.trim(), avatar_url: avatarRemoved ? "" : avatarPreview || avatarUrl };
+    onSaved(optimisticUser);
     setBusy(true);
     try {
-      const response = await api<{ user: User }>("/api/auth/profile", { method: "PATCH", body: JSON.stringify({ name, current_password: currentPassword, new_password: newPassword }) });
+      const response = await api<{ user: User }>("/api/auth/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          name,
+          bio,
+          current_password: currentPassword,
+          new_password: newPassword,
+          avatar_url: avatarRemoved ? "" : avatarPreview || avatarUrl,
+        }),
+      });
       onSaved(response.user);
+      setAvatarUrl(response.user.avatar_url ?? "");
+      setAvatarPreview("");
+      setAvatarRemoved(false);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
       setSaved(true);
     } catch (reason) {
+      onSaved(user);
       setError(reason instanceof Error ? reason.message : "Could not update your profile.");
     } finally {
       setBusy(false);
@@ -911,8 +1121,8 @@ function ProfileView({ user, theme, onToggleTheme, onSaved }: { user: User; them
   return <div className="profile-page page-enter">
     <div className="page-title-row"><div><p className="overline">YOUR ACCOUNT</p><h1>Profile & preferences</h1><p className="page-lede">Keep your identity and sign-in details current across this workspace.</p></div><span className="profile-role-badge"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span></div>
     <div className="profile-layout">
-      <section className="surface-card profile-identity-card"><div className="profile-hero"><span className="profile-hero-avatar">{initials(user.name)}</span><div><p className="overline">MEMBER SINCE</p><h2>{user.name}</h2><p>{user.email}</p></div></div><div className="profile-detail-list"><div><span>Workspace</span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b></div><div><span>Access level</span><b>{roleLabels[user.role]}</b></div><div><span>Account status</span><b className="status-positive"><i /> Active</b></div></div><div className="profile-security-note"><ShieldCheck size={16} /><span><b>Workspace-scoped access</b><small>Your role and permissions are enforced by the AtlasIQ API.</small></span></div></section>
-      <form className="surface-card profile-form" onSubmit={submit}><div className="section-heading"><div><p className="overline">PERSONAL DETAILS</p><h2>Account information</h2></div><UserCircle size={19} /></div><label className="profile-field"><span>Display name</span><input value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required autoComplete="name" /></label><label className="profile-field"><span>Email address</span><input value={user.email} readOnly disabled autoComplete="email" /><small>Email changes are managed by your workspace administrator.</small></label><div className="profile-divider" /><div className="profile-form-heading"><KeyRound size={16} /><div><b>Change password</b><small>Leave these fields blank to keep your current password.</small></div></div><label className="profile-field"><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label><div className="profile-password-grid"><label className="profile-field"><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label><label className="profile-field"><span>Confirm password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label></div>{error && <div className="form-alert" role="alert">{error}</div>}{saved && <div className="profile-saved" role="status"><Check size={15} /> Profile updated successfully.</div>}<div className="profile-form-actions"><div><p className="overline">APPEARANCE</p><span>Use {theme === "dark" ? "light" : "dark"} mode</span></div><button type="button" className="button button-light" onClick={onToggleTheme}>{theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}{theme === "dark" ? "Switch to light" : "Switch to dark"}</button><button className="button button-dark" disabled={busy}>{busy ? <span className="spinner" /> : <Check size={15} />}{busy ? "Saving…" : "Save changes"}</button></div></form>
+      <section className="surface-card profile-identity-card"><div className="profile-hero"><Avatar name={name} src={displayedAvatar} className="profile-hero-avatar" /><div><p className="overline">{avatarRemoved ? "PICTURE REMOVED" : avatarPreview ? "NEW PREVIEW" : memberSince ? `MEMBER SINCE · ${memberSince}` : "PROFILE"}</p><h2>{name}</h2><p>{user.email}</p></div></div>{bio && <p className="profile-bio">{bio}</p>}<div className="profile-detail-list"><div><span>Workspace</span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b></div><div><span>Access level</span><b>{roleLabels[user.role]} · Admin-managed</b></div><div><span>Account status</span><b className="status-positive"><i /> Active</b></div></div><div className="profile-security-note"><ShieldCheck size={16} /><span><b>Workspace-scoped access</b><small>Your role and permissions are enforced by the AtlasIQ API.</small></span></div></section>
+      <form className="surface-card profile-form" onSubmit={submit}><div className="section-heading"><div><p className="overline">PERSONAL DETAILS</p><h2>Account information</h2></div><UserCircle size={19} /></div><div className={`profile-avatar-row ${avatarBusy ? "is-loading" : ""}`} aria-busy={avatarBusy}><Avatar name={name} src={displayedAvatar} className="profile-avatar-preview" /><div className="profile-avatar-controls"><label className="button button-light profile-avatar-button"><Upload size={15} />{avatarBusy ? "Processing…" : "Choose photo"}<input aria-label="Choose profile photo" type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarBusy} onChange={onSelectAvatar} /></label><button type="button" className="button button-light profile-avatar-remove" onClick={() => { setAvatarPreview(""); setAvatarRemoved(true); setAvatarError(""); }} disabled={avatarBusy || (!avatarPreview && !avatarRemoved)}>Remove photo</button><small>PNG, JPEG, or WebP · up to 2 MB · saved as a 256 × 256 JPEG</small></div>{avatarError && <div className="form-alert" role="alert">{avatarError}</div>}</div><label className="profile-field"><span>Display name</span><input value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required autoComplete="name" /></label><label className="profile-field"><span>Bio <small>Optional · 280 characters maximum</small></span><textarea value={bio} onChange={(event) => setBio(event.target.value)} maxLength={280} rows={3} aria-describedby="profile-bio-count" /></label><small id="profile-bio-count" className="profile-bio-count">{bio.length}/280</small><label className="profile-field"><span>Email address</span><input value={user.email} readOnly disabled autoComplete="email" /><small>Email changes are managed by your workspace administrator.</small></label><div className="profile-divider" /><div className="profile-form-heading"><KeyRound size={16} /><div><b>Change password</b><small>Leave these fields blank to keep your current password.</small></div></div><label className="profile-field"><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label><div className="profile-password-grid"><label className="profile-field"><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label><label className="profile-field"><span>Confirm password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label></div>{error && <div className="form-alert" role="alert">{error}</div>}{saved && <div className="profile-saved" role="status"><Check size={15} /> Profile updated successfully.</div>}<ConsentCheckbox id="profile-privacy-consent" /><div className="profile-form-actions"><div><p className="overline">APPEARANCE</p><span>Use {theme === "dark" ? "light" : "dark"} mode</span></div><button type="button" className="button button-light" onClick={onToggleTheme}>{theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}{theme === "dark" ? "Switch to light" : "Switch to dark"}</button><button className="button button-dark" disabled={busy}>{busy ? <span className="spinner" /> : <Check size={15} />}{busy ? "Saving…" : "Save changes"}</button></div></form>
     </div>
   </div>;
 }
@@ -962,6 +1172,19 @@ function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { us
   const currentLeft = datasets.find((dataset) => dataset.id === leftId);
   const currentRight = datasets.find((dataset) => dataset.id === rightId);
 
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      setPendingDelete(null);
+      setInspect(null);
+      setUploadReview(null);
+      setCombineOpen(false);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, []);
+
   const notify = useCallback((message: string) => {
     setToast(message);
     if (toastTimer) clearTimeout(toastTimer);
@@ -971,14 +1194,18 @@ function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { us
   const refresh = useCallback(async (datasetId = activeDatasetId, viewAsRole = monitoringRole) => {
     setLoading(true);
     setError("");
+    let hasReadableDatasets = datasets.length > 0;
+    let resolvedDatasetId = datasetId;
     try {
       const tasks: Promise<void>[] = [
         api<{ reports: Report[] }>("/api/reports").then((response) => setReports(response.reports)),
       ];
       if (can(user, "dataset:read")) {
         tasks.push(api<{ datasets: Dataset[] }>("/api/datasets").then(({ datasets: items }) => {
+          hasReadableDatasets = items.length > 0;
           setDatasets(items);
           const next = datasetId && items.some((item) => item.id === datasetId) ? datasetId : items[0]?.id ?? "";
+          resolvedDatasetId = next;
           setActiveDatasetId(next);
         }));
         tasks.push(optionalApi<{ relationships: Relationship[] }>("/api/datasets/relationships", { relationships: [] }).then(({ relationships: items }) => setRelationships(items)));
@@ -988,15 +1215,20 @@ function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { us
       if (can(user, "assistant:ask")) tasks.push(optionalApi<{ documents: KnowledgeDocument[] }>("/api/knowledge", { documents: [] }).then(({ documents }) => setKnowledgeDocuments(documents)));
       await Promise.all(tasks);
       await loadTrash();
+      if (can(user, "dataset:read") && !hasReadableDatasets) {
+        setInsight(null);
+        setActiveDatasetId("");
+        return;
+      }
       const insightParams = new URLSearchParams();
-      if (datasetId && can(user, "dataset:read")) insightParams.set("dataset_id", datasetId);
+      if (resolvedDatasetId && can(user, "dataset:read")) insightParams.set("dataset_id", resolvedDatasetId);
       if (user.role === "admin" && viewAsRole !== "admin") insightParams.set("view_as", viewAsRole);
       const query = insightParams.toString();
       const insightUrl = `/api/insights/role-view${query ? `?${query}` : ""}`;
       try {
         const result = await api<Insight>(insightUrl);
         setInsight(result);
-        if (can(user, "dataset:read") && !datasetId) setActiveDatasetId(result.dataset_id);
+        if (can(user, "dataset:read") && !resolvedDatasetId) setActiveDatasetId(result.dataset_id);
       } catch (reason) {
         if (reason instanceof ApiResponseError && reason.status === 404 && reason.code === "DATASET_NOT_FOUND") {
           setInsight(null);
@@ -1289,12 +1521,13 @@ function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { us
       <div className="sidebar-brand"><Brand /><span className="workspace-label">WORKSPACE</span></div>
       <div className="workspace-switch" role="status"><span className="workspace-avatar">{initials(user.workspace?.name ?? "AtlasIQ")}</span><span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b><small>Business account</small></span><ChevronDown size={14} /></div>
       <p className="nav-caption">WORKSPACE</p><nav className="main-nav">{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? "active" : ""} aria-current={view === id ? "page" : undefined} onClick={() => { setView(roleView(id)); setShowTrash(false); setMenuOpen(false); }}><Icon size={17} strokeWidth={1.8} /><span>{label}</span>{id === "assistant" && <span className="nav-spark"><Sparkles size={12} /></span>}</button>)}</nav>
-      <div className="sidebar-bottom"><button type="button" className="help-card" onClick={() => setView(canView(user, "assistant") ? "assistant" : "reports")}><span className="help-icon"><CircleHelp size={16} /></span><span><b>Need a hand?</b><small>Open a guided workspace view</small></span><ArrowRight size={14} /></button><div className="sidebar-profile"><button type="button" className="profile-summary-button" onClick={() => setView("profile")} aria-label="Open profile and preferences"><span className="profile-avatar">{initials(user.name)}</span><span className="profile-meta"><b>{user.name}</b><small>{roleLabels[user.role]}</small></span></button><button className="profile-menu" title="Sign out" onClick={onSignOut} aria-label="Sign out"><LogOut size={16} /></button></div></div>
+      <div className="sidebar-bottom"><button type="button" className="help-card" onClick={() => setView(canView(user, "assistant") ? "assistant" : "reports")}><span className="help-icon"><CircleHelp size={16} /></span><span><b>Need a hand?</b><small>Open a guided workspace view</small></span><ArrowRight size={14} /></button><div className="sidebar-profile"><button type="button" className="profile-summary-button" onClick={() => setView("profile")} aria-label="Open profile and preferences"><Avatar name={user.name} src={user.avatar_url ?? ""} className="profile-avatar" /><span className="profile-meta"><b>{user.name}</b><small>{roleLabels[user.role]}</small></span></button><button className="profile-menu" title="Sign out" onClick={onSignOut} aria-label="Sign out"><LogOut size={16} /></button></div></div>
     </aside>
     {menuOpen && <button className="mobile-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
     <main className="main-shell">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>{user.workspace?.name ?? "Workspace"}</span><ChevronRight size={13} /><b>{currentPage}</b></div></div><div className="topbar-right"><button className="topbar-search" onClick={() => setView("assistant")}><Search size={15} /><span>Ask about your data</span><kbd>⌘ K</kbd></button><ThemeToggle theme={theme} onToggle={onToggleTheme} /><span className="topbar-divider" /><span className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span><button className="notification-button" title="Open workspace activity" aria-label="Open workspace activity" onClick={() => setView(user.role === "admin" ? "audit" : "reports")}><Bell size={17} /><i /></button><button type="button" className="top-avatar" onClick={() => setView("profile")} aria-label="Open profile and preferences">{initials(user.name)}</button></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>{user.workspace?.name ?? "Workspace"}</span><ChevronRight size={13} /><b>{currentPage}</b></div></div><div className="topbar-right"><button className="topbar-search" onClick={() => setView("assistant")}><Search size={15} /><span>Ask about your data</span><kbd>⌘ K</kbd></button><ThemeToggle theme={theme} onToggle={onToggleTheme} /><span className="topbar-divider" /><span className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span><button className="notification-button" title="Open workspace activity" aria-label="Open workspace activity" onClick={() => setView(user.role === "admin" ? "audit" : "reports")}><Bell size={17} /><i /></button><button type="button" className="top-avatar-button" onClick={() => setView("profile")} aria-label="Open profile and preferences" title="Open profile and preferences"><Avatar name={user.name} src={user.avatar_url ?? ""} className="top-avatar" /></button></div></header>
       <div className="content-area">{error && <div className="global-error" role="alert"><CircleHelp size={16} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={15} /></button></div>}{content}</div>
+      <LegalFooter />
     </main>
     {toast && <div className="toast-message"><Check size={16} />{toast}</div>}
     {pendingDelete && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDeleteConfirm(); }}>
@@ -1377,6 +1610,9 @@ function App() {
     setSignedOut(false);
     setWelcome({ user: nextUser, isNew });
   };
+
+  const legalPath = window.location.pathname;
+  if (legalPath in LEGAL_PAGES) return <LegalPage path={legalPath} />;
 
   const signOut = async () => {
     try { await api("/api/auth/logout", { method: "POST" }); setUser(null); setSignedOut(true); }

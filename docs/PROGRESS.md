@@ -2,6 +2,15 @@
 
 ## Done
 
+- Added routed Privacy, Terms, Cookie, and Legal Notice pages with global footer links and explicit placeholders.
+- Added unchecked required consent language to account, profile, invitation, workspace knowledge, and assistant data-capturing forms.
+- Added Escape-key handling for main-shell and team modal surfaces and descriptive focus states.
+- Confirmed no customer reviews, ratings, payment/refund workflow, or non-essential analytics/marketing trackers are present.
+- Fixed avatar file-preview failure by allowing `blob:` only in the CSP image source list; other CSP restrictions remain intact.
+- Added strict avatar data URL/size/structure validation and server-side EXIF/metadata chunk removal for JPEG, PNG, and WebP.
+- Added editable, bounded profile bio; display-name and bio updates validate client- and server-side and are optimistic with rollback on API failure.
+- Added avatar sanitizer unit tests and profile/CSP/IDOR regression coverage. Role changes remain admin-managed, not user-editable.
+
 - Phase 0 repository, configuration, architecture, security, feature, and run-command audit completed.
 - P0.1 persistence readiness completed. Supabase startup failures now expose degraded health in local mode, while production and explicit required mode fail closed.
 - P1.3 report provenance started. Newly published reports now carry version, status, publication time, dataset ID, and dataset SHA-256 metadata.
@@ -13,8 +22,12 @@
 - Added the server-side `PATCH /api/auth/profile` endpoint with validation, audit logging, and persistence support.
 - Refreshed navigation affordances, profile launch controls, responsive profile surfaces, interaction transitions, and the application favicon.
 - Added E2E coverage for profile updates and invalid password changes.
+- Added profile picture upload, replace, and remove: client-side type/size validation and 256×256 JPEG cover-crop resize, server-side data URL/MIME/magic-byte/512 KB validation, atomic all-or-nothing profile saves, and a single audit event per save (`auth.avatar_updated` for avatar-only, `auth.profile_updated` otherwise).
+- Header and sidebar now display the saved avatar with an initials fallback, are clickable on desktop and mobile, and keyboard-accessible.
+- Added a pure profile-form validation helper with unit coverage for password mismatch, name length, and password length; the mismatch path returns before any API call.
+- Added E2E coverage for avatar set/replace/remove, invalid and oversized avatars, all-or-nothing rejection, and exact audit-event counts.
 - Added role-specific assistant prompts, evidence summaries, and suggestion copy for Admins, Analysts, and Stakeholders. The customization reuses the existing provider call path, and explicitly requested unavailable datasets now fail instead of silently switching context.
-- Verified the current changes with the production build, all 17 ingestion-format checks, and all 11 API end-to-end tests.
+- Avatars are stored as compressed JPEG data URLs in the existing JSON user object; the client resizes to 256×256 and the server caps decoded input at 512 KB.
 
 ## In progress
 
@@ -30,4 +43,5 @@
 
 - The configured Supabase endpoint was unreachable in the audit environment. Local `PERSISTENCE_REQUIRED=false` mode now starts with `/health` reporting degraded persistence.
 - The current system uses process-local sessions and a single JSON snapshot for optional persistence.
-- Browser-level visual regression coverage is still manual. Automated build, type, ingestion, API, and profile endpoint checks pass.
+- Browser-level visual regression coverage is still manual. Automated build, type, ingestion, API, profile endpoint, and validation tests pass.
+- Avatar data URLs grow the JSON snapshot; the 256px client resize and 512 KB server cap keep this bounded. Large-scale or many-avatar deployments should move to dedicated object storage.

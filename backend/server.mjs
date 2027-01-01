@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { CONFIG, ROLES, ROLE_CAPABILITIES, ROLE_META, ROLE_PORTAL } from "./config.mjs";
 import { combineDatasets, parseCsv, profileRows } from "./lib/analytics.mjs";
+import { normalizeAvatarUrl } from "./lib/avatar.mjs";
 import { detectRelationships, parseUpload, readMultipartUpload } from "./lib/ingestion.mjs";
 import { buildExecutiveReportMarkdown, generateRoleInsights } from "./lib/insights.mjs";
 import {
@@ -184,6 +185,8 @@ function publicUser(u) {
     capabilities: [...(u.role === "admin" ? ALL_CAPABILITIES : ROLE_CAPABILITIES[u.role] ?? [])],
     portal: ROLE_PORTAL[u.role] ?? ROLE_PORTAL.stakeholder,
     created_at: u.created_at,
+    avatar_url: u.avatar_url ?? "",
+    bio: u.bio ?? "",
     workspace: workspaces.get(u.workspace_id) ?? null,
     workspace_id: u.workspace_id,
   };
@@ -567,11 +570,25 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const body = await readJsonBody(req);
-      const name = String(body.name ?? "").trim().slice(0, 80);
+      const nameProvided = Object.hasOwn(body, "name");
+      const rawName = String(body.name ?? "");
+      const name = nameProvided ? rawName.replace(/[\u0000-\u001F\u007F]/g, "").trim() : (auth.user.name ?? "");
+      const bioProvided = Object.hasOwn(body, "bio");
+      const bio = bioProvided ? String(body.bio ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim() : (auth.user.bio ?? "");
       const currentPassword = String(body.current_password ?? "");
       const newPassword = String(body.new_password ?? "");
-      if (name.length < 2) {
-        sendJson(res, 400, { error: { code: "INVALID_PROFILE_NAME", message: "Your name must contain at least 2 characters." } });
+      const avatarProvided = Object.hasOwn(body, "avatar_url");
+      const avatar = avatarProvided ? normalizeAvatarUrl(body.avatar_url) : { url: auth.user.avatar_url ?? "" };
+      if (avatar.error) {
+        sendJson(res, 400, { error: avatar.error });
+        return;
+      }
+      if (nameProvided && (name.length < 2 || name.length > 80)) {
+        sendJson(res, 400, { error: { code: "INVALID_PROFILE_NAME", message: "Your name must contain 2 to 80 characters." } });
+        return;
+      }
+      if (bio.length > 280) {
+        sendJson(res, 400, { error: { code: "INVALID_PROFILE_BIO", message: "Your bio must be 280 characters or fewer." } });
         return;
       }
       if (newPassword && (newPassword.length < 8 || !currentPassword || !verifyPassword(currentPassword, auth.user.password_hash))) {
@@ -579,12 +596,15 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const nameChanged = auth.user.name !== name;
+      const bioChanged = (auth.user.bio ?? "") !== bio;
       const passwordChanged = Boolean(newPassword);
-      auth.user.name = name;
+      const avatarUrlChanged = (auth.user.avatar_url ?? "") !== avatar.url;
+      if (nameChanged) auth.user.name = name;
+      if (bioChanged) auth.user.bio = bio;
       if (passwordChanged) auth.user.password_hash = hashPassword(newPassword);
-      if (nameChanged || passwordChanged) {
-        addAudit(auth.user, "auth.profile_updated", "user", auth.user.id);
-        stateDirty = true;
+      if (avatarUrlChanged) auth.user.avatar_url = avatar.url;
+      if (nameChanged || bioChanged || passwordChanged || avatarUrlChanged) {
+        addAudit(auth.user, avatarUrlChanged && !nameChanged && !bioChanged && !passwordChanged ? "auth.avatar_updated" : "auth.profile_updated", "user", auth.user.id);
       }
       sendJson(res, 200, { user: publicUser(auth.user) });
       return;

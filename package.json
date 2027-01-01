@@ -12,8 +12,8 @@
     "api:dev": "node --watch backend/server.mjs",
     "dev": "vite --config frontend/vite.config.ts",
     "build": "tsc -b frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
-    "test": "npm run build && node backend/tests/ingestion.test.mjs && node backend/tests/e2e.test.mjs",
-    "check": "node --check backend/server.mjs && tsc -b frontend/tsconfig.json"
+    "test": "npm run build && node frontend/tests/profileValidation.test.mjs && node backend/tests/avatar.test.mjs && node backend/tests/ingestion.test.mjs && node backend/tests/e2e.test.mjs",
+    "check": "node --check backend/server.mjs && node --check backend/lib/avatar.mjs && tsc -b frontend/tsconfig.json"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
