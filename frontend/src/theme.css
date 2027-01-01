@@ -1,0 +1,184 @@
+﻿/* Semantic colors are defined here. Components consume roles, not theme-specific swatches. */
+:root {
+  color-scheme: light;
+  --canvas: #f8f9fa;
+  --paper: #fff;
+  --ink: #212529;
+  --muted: #646e77;
+  --line: #dee2e6;
+  --control: #fff;
+  --control-line: #818990;
+  --accent: #002855;
+  --accent-soft: #e9eef5;
+  --action: #002855;
+  --action-hover: #33415c;
+  --on-action: #fff;
+  --focus: #002855;
+  --overlay: rgb(25 36 50 / 46%);
+  --shadow-color: rgb(25 38 58 / 13%);
+  --success: #176441;
+  --success-soft: #e8f5ee;
+  --warning: #754909;
+  --warning-soft: #fff3db;
+  --danger: #9a2e35;
+  --danger-soft: #faedef;
+  --danger-action: #942b32;
+  --danger-hover: #772028;
+  --on-danger: #fff;
+  --series-blue: #28598a;
+  --series-cyan: #247b91;
+  --series-violet: #7856a1;
+  --series-green: #327760;
+  --series-gold: #936019;
+  --series-rose: #a64d65;
+  --series-slate: #566982;
+  --story: #002855;
+  --story-ink: #f8f9fa;
+  --story-muted: #dee2e6;
+  --story-mark: #8fa5c1;
+
+  --subtle: var(--muted);
+  --background-hover: var(--accent-soft);
+  --accent-strong: var(--accent);
+  --forest: var(--action);
+  --green: var(--success);
+  --lime: var(--accent-soft);
+  --chart-primary: var(--series-blue);
+  --chart-grid: var(--line);
+  --chart-tick: var(--muted);
+  --chart-hover: var(--accent-soft);
+  --shadow: 0 2px 5px color-mix(in srgb, var(--shadow-color) 45%, transparent), 0 9px 24px var(--shadow-color);
+  --shadow-hover: 0 5px 10px color-mix(in srgb, var(--shadow-color) 55%, transparent), 0 16px 32px var(--shadow-color);
+  --theme-duration: 200ms;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #212529;
+  --paper: #33415c;
+  --ink: #f8f9fa;
+  --muted: #dee2e6;
+  --line: color-mix(in srgb, #5c677d 58%, var(--paper));
+  --control: #28344a;
+  --control-line: #8997ac;
+  --accent: #dee2e6;
+  --accent-soft: #46536b;
+  --action: #dee2e6;
+  --action-hover: #f8f9fa;
+  --on-action: #002855;
+  --focus: #dee2e6;
+  --overlay: rgb(9 15 25 / 73%);
+  --shadow-color: rgb(9 15 25 / 37%);
+  --success: #a5e8c6;
+  --success-soft: #294c43;
+  --warning: #ffe0a4;
+  --warning-soft: #514637;
+  --danger: #ffc6cf;
+  --danger-soft: #583e51;
+  --danger-action: #ffc6cf;
+  --danger-hover: #ffdee4;
+  --on-danger: #521923;
+  --series-blue: #a2ccff;
+  --series-cyan: #7cdbed;
+  --series-violet: #d3baff;
+  --series-green: #90e1c0;
+  --series-gold: #ffd389;
+  --series-rose: #ffabc3;
+  --series-slate: #bfcee1;
+  --story: #002855;
+}
+
+::selection { color: var(--on-action); background-color: var(--action); }
+
+/* Shared component states; enough contrast for surfaces as well as their text. */
+html[data-theme] :is(.button-dark, .send-button, .account-submit.button) {
+  background: var(--action);
+  color: var(--on-action);
+}
+html[data-theme] :is(.button-dark, .send-button, .account-submit.button):hover:not(:disabled) {
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+html[data-theme] .button-danger { background: var(--danger-action); color: var(--on-danger); }
+html[data-theme] .button-danger:hover:not(:disabled) { background: var(--danger-hover); color: var(--on-danger); }
+html[data-theme] .button-light { border-color: var(--control-line); background: var(--paper); color: var(--ink); }
+html[data-theme] .button-light:hover:not(:disabled) { border-color: var(--focus); background: var(--accent-soft); color: var(--ink); }
+html[data-theme] :is(.icon-quiet, .theme-toggle, .notification-button, .account-eye, .mobile-menu):hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+html[data-theme] :is(.app-frame, .account-access) :is(
+  input:not([type="checkbox"], [type="file"], [type="range"], [type="radio"]),
+  select,
+  textarea
+) { border-color: var(--control-line); color: var(--ink); }
+html[data-theme] :is(.app-frame, .account-access) :is(
+  input:not([type="checkbox"], [type="file"], [type="range"], [type="radio"]),
+  select,
+  textarea
+):not(.search-field input, .dataset-select select, .editor-card textarea) { background-color: var(--control); }
+
+html[data-theme] :is(.search-field, .control-search, .dataset-select, .editor-card) {
+  border-color: var(--control-line);
+}
+html[data-theme] :is(.search-field, .control-search, .dataset-select):focus-within {
+  border-color: var(--focus);
+}
+html[data-theme] :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+html[data-theme] :is(input[type="checkbox"], input[type="radio"], input[type="range"], progress) { accent-color: var(--action); }
+html[data-theme] :is(button, a, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+html[data-theme] :is(.search-field input, .editor-card textarea):focus-visible { outline-offset: -3px; }
+html[data-theme] .account-field input:user-invalid { border-color: var(--danger); }
+
+html[data-theme] .role-dot.admin { background: var(--series-blue); }
+html[data-theme] .role-dot.analyst { background: var(--series-green); }
+html[data-theme] .role-dot.stakeholder { background: var(--series-gold); }
+html[data-theme] :is(.editor-live, .online-indicator i) { background: var(--success); }
+html[data-theme] .notification-button i { background: var(--accent); }
+html[data-theme] .quality-pill { background: var(--success-soft); color: var(--success); }
+html[data-theme] .quality-pill.review { background: var(--warning-soft); color: var(--warning); }
+html[data-theme] :is(.form-alert, .global-error, .fatal-alert) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+html[data-theme] .recharts-default-tooltip { box-shadow: var(--shadow); }
+html[data-theme] .recharts-cartesian-axis-tick-value { fill: var(--chart-tick); }
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme] :is(
+    body, .app-frame, .main-shell, .sidebar, .topbar, .content-area, .account-access,
+    .legal-page, .legal-footer, .legal-document, .surface-card, .report-card, .metric-card,
+    .catalog-summary, .role-summary-card, .detail-modal, .executive-kpi
+  ) {
+    transition: background-color var(--theme-duration) ease, color var(--theme-duration) ease,
+      border-color var(--theme-duration) ease, box-shadow var(--theme-duration) ease, transform 190ms ease-out;
+  }
+  html[data-theme] .sidebar {
+    transition: background-color var(--theme-duration) ease, color var(--theme-duration) ease,
+      border-color var(--theme-duration) ease, flex-basis 220ms ease, width 220ms ease;
+  }
+  @media (max-width: 700px) {
+    html[data-theme] .sidebar {
+      transition: transform 200ms cubic-bezier(.22,.8,.3,1), background-color var(--theme-duration) ease,
+        color var(--theme-duration) ease, visibility 0s 200ms;
+    }
+    html[data-theme] .sidebar.open { transition-delay: 0s; }
+  }
+}
+@media print {
+  :root[data-theme] {
+    color-scheme: light;
+    --canvas: #f8f9fa;
+    --paper: #fff;
+    --ink: #212529;
+    --muted: #495057;
+    --line: #dee2e6;
+    --accent: #002855;
+    --chart-primary: #28598a;
+  }
+}

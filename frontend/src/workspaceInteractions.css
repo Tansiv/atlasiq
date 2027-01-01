@@ -71,10 +71,7 @@ html[data-theme] .app-frame .animated-nav > button.active { background: transpar
 .suggestion-row button:nth-child(3) { animation-delay: 70ms; }
 .conversation-busy { animation: workspace-thinking 1.2s ease-in-out infinite; }
 .online-indicator[data-busy="true"] i { animation: answer-appear 700ms ease-in-out infinite alternate; }
-.staggered-bar { transform-box: fill-box; transform-origin: center bottom; animation: bar-rise 260ms ease-out both; }
-.staggered-bar.negative { transform-origin: center top; }
 @keyframes answer-appear { from { opacity: .2; } }
-@keyframes bar-rise { from { transform: scaleY(0); } }
 
 .query-sparkline { padding: 10px 16px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 12px; }
 .query-sparkline-chart { width: min(200px, 100%); height: 44px; }

@@ -1,15 +1,15 @@
 const paints = {
   primary: "var(--chart-primary)",
   accent: "var(--accent-strong)",
-  blue: "#2563eb",
-  sky: "#60a5fa",
-  mist: "#93c5fd",
-  series0: "#53836d",
-  series1: "#587ca5",
-  series2: "#bd9254",
-  series3: "#9475a9",
-  series4: "#bc6e72",
-  series5: "#81928d",
+  blue: "var(--series-blue)",
+  sky: "var(--series-cyan)",
+  mist: "var(--series-violet)",
+  series0: "var(--series-green)",
+  series1: "var(--series-blue)",
+  series2: "var(--series-gold)",
+  series3: "var(--series-violet)",
+  series4: "var(--series-rose)",
+  series5: "var(--series-slate)",
 };
 
 export const analysisColors = Object.values(paints).slice(5);

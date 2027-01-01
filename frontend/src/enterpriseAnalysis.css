@@ -32,20 +32,20 @@
 @media print {
   body:has(.enterprise-analysis) * { visibility: hidden; }
   body:has(.enterprise-analysis) .enterprise-analysis, body:has(.enterprise-analysis) .enterprise-analysis * { visibility: visible; }
-  body:has(.enterprise-analysis) .modal-backdrop { position: static; display: block; background: white; }
+  body:has(.enterprise-analysis) .modal-backdrop { position: static; display: block; background: var(--paper); }
   body:has(.enterprise-analysis) .analysis-modal { position: static; width: 100%; max-height: none; overflow: visible; box-shadow: none; }
-  .enterprise-analysis { position: absolute; inset: 0; background: white; color: #17232a; padding: 20px; margin: 0; --paper: white; --ink: #17232a; --muted: #42525b; --canvas: #f4f6f5; --line: #ddd; }
+  .enterprise-analysis { position: absolute; inset: 0; background: var(--paper); color: var(--ink); padding: 20px; margin: 0; }
   .enterprise-analysis .analysis-filters, .enterprise-analysis button, .enterprise-analysis input, .enterprise-analysis select { display: none; }
   .analysis-panel { break-inside: avoid; box-shadow: none; }
   .analysis-grid { display: block; }
   .analysis-panel { margin: 12px 0; }
   .enterprise-analysis .table-scroll { overflow: visible; }
   body:has(.enterprise-analysis.final-report-mode) .enterprise-analysis > :not(.analysis-final-report) { display: none !important; }
-  body:has(.enterprise-analysis.final-report-mode) .analysis-final-report { display: block !important; position: static; border: 0; padding: 0; background: white; }
+  body:has(.enterprise-analysis.final-report-mode) .analysis-final-report { display: block !important; position: static; border: 0; padding: 0; background: var(--paper); }
 }
 .analysis-mode-switch { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; margin: 18px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
 .analysis-mode-switch button { min-height: 44px; padding: 8px 14px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); background: transparent; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
-.analysis-mode-switch button.selected { border-color: var(--line); color: var(--ink); background: var(--paper); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
+.analysis-mode-switch button.selected { border-color: var(--line); color: var(--ink); background: var(--paper); box-shadow: 0 2px 8px var(--shadow-color); }
 .analysis-why { display: inline-flex; min-height: 28px; align-items: center; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--accent); background: var(--canvas); font-size: 10px; font-weight: 700; cursor: help; }
 .analysis-tool-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .analysis-tool-result { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); }

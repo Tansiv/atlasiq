@@ -1,11 +1,11 @@
 import { ChartPaint } from "./components/ChartPaint";
 import { SearchField } from "./components/SearchField";
 import { AnimatedButton } from "./components/motion/AnimatedButton";
-import { ChangeEvent, FormEvent, lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, lazy, ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3, Bell, Bot, Check,
+  Activity, ArrowDownToLine, ArrowRight, BarChart3, Bell, Bot, Check,
   ChevronDown, ChevronRight, CircleHelp, Database, Download, FileBarChart2,
-  Eye, EyeOff, FileClock, FilePlus2, Gauge, KeyRound, LayoutDashboard, LockKeyhole,
+  Eye, EyeOff, FileClock, FilePlus2, Gauge, KeyRound, LayoutDashboard, LockKeyhole, Mail,
   FileText, LogOut, Menu, MessageSquareText, Moon, Plus, Search, Send,
   Settings2, ShieldCheck, Sparkles, Table2, Upload, Users, X, Trash2, ArchiveRestore,
   Sun, UserCircle,
@@ -15,6 +15,8 @@ import "./styles.css";
 import "./workspaceDesign.css";
 import "./workspaceInteractions.css";
 import "./workspacePresentation.css";
+import "./accountAccess.css";
+import "./theme.css";
 import { workspacePriorities } from "./workspaceModel";
 import { useTableMotion, useNavigationPill, useWorkspaceMotion } from "./workspaceMotion";
 import { validateProfileChanges } from "./profileValidation";
@@ -457,17 +459,21 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
   const [invitation, setInvitation] = useState<{ email: string; role: Role; workspace: string } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [showResetHelp, setShowResetHelp] = useState(false);
-  const [slide, setSlide] = useState(0);
-  const features = [
-    { eyebrow: "A clearer view of performance", title: "See the signal in your data.", body: "Explore verified trends, category movement, and the metrics behind each decision.", icon: BarChart3, label: "Decision-ready analytics" },
-    { eyebrow: "Trust built into every view", title: "Know what your data is saying.", body: "Surface quality checks and source evidence alongside the numbers your team uses.", icon: ShieldCheck, label: "Verified data quality" },
-    { eyebrow: "From finding to follow-through", title: "Give good work a clear story.", body: "Turn analysis into concise reports your whole workspace can understand.", icon: FileBarChart2, label: "Shareable team reports" },
-  ];
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusAfterSwitch = useRef(false);
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setInterval(() => setSlide((current) => (current + 1) % features.length), 5600);
-    return () => window.clearInterval(timer);
-  }, [features.length]);
+    if (focusAfterSwitch.current) heading.current?.focus();
+    focusAfterSwitch.current = false;
+  }, [mode]);
+
+  function switchMode() {
+    focusAfterSwitch.current = true;
+    setMode(mode === "login" ? "create" : "login");
+    setError("");
+    setShowPassword(false);
+    setShowResetHelp(false);
+  }
+
   useEffect(() => {
     if (!inviteToken) return;
     api<{ invitation: { email: string; role: Role; workspace: string } }>(`/api/auth/invitations/${encodeURIComponent(inviteToken)}`)
@@ -497,52 +503,61 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
       setBusy(false);
     }
   }
-  const activeFeature = features[slide];
-  const FeatureIcon = activeFeature.icon;
-  return <main className="auth-page">
-    <section className="auth-form-panel" aria-label="Account access">
-      <div className="auth-brand"><Brand /><div className="auth-brand-tools"><span className="auth-brand-label"><i /> PRIVATE WORKSPACE</span><ThemeToggle theme={theme} onToggle={onToggleTheme} /></div></div>
-      <div className="auth-form-wrap" key={mode}>
-        <div className="auth-heading">
-          <p className="overline">{mode === "login" ? "YOUR WORKSPACE IS READY" : inviteToken ? "WORKSPACE INVITATION" : "A BETTER VIEW STARTS HERE"}</p>
-          <h1>{mode === "login" ? "Welcome back" : inviteToken ? "Join your workspace" : "Create your account"}</h1>
-          <p>{mode === "login" ? "Sign in to pick up where your team left off." : inviteToken && invitation ? `You’re joining ${invitation.workspace} as a ${roleLabels[invitation.role]}.` : inviteToken ? "Verify your invitation and set up your secure sign-in." : "Set up your workspace and bring your team’s data into focus."}</p>
+  const isLogin = mode === "login";
+  return <main className="account-access">
+    <section className="account-panel" aria-labelledby="account-title">
+      <header className="account-header">
+        <Brand />
+        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+      </header>
+      <div className="account-inner" key={mode}>
+        <div className="account-heading">
+          <h1 id="account-title" ref={heading} tabIndex={-1}>{isLogin ? "Sign in to AtlasIQ" : inviteToken ? "Join your workspace" : "Create your account"}</h1>
+          <p>{isLogin ? "Use your work email to open your workspace." : inviteToken && invitation ? `You’re joining ${invitation.workspace} as ${roleLabels[invitation.role]}.` : inviteToken ? "Set a password to accept your invitation." : "Create a workspace to analyze data and share reports with your team."}</p>
         </div>
-        {!inviteToken && <div className="auth-switch" role="tablist" aria-label="Account access mode">
-          <button type="button" role="tab" aria-selected={mode === "login"} className={mode === "login" ? "selected" : ""} onClick={() => { setMode("login"); setError(""); setShowPassword(false); setShowResetHelp(false); }}>Sign in</button>
-          <button type="button" role="tab" aria-selected={mode === "create"} className={mode === "create" ? "selected" : ""} onClick={() => { setMode("create"); setError(""); setShowPassword(false); setShowResetHelp(false); }}>Create account</button>
-        </div>}
-        <form className="auth-form" onSubmit={submit}>
-          {mode === "create" && <label className="auth-field"><span>Full name</span><input name="name" autoComplete="name" required minLength={2} placeholder="Morgan Lee" /></label>}
-          {mode === "create" && !inviteToken && <label className="auth-field"><span>Workspace name</span><input name="workspace" required minLength={2} placeholder="Northstar Studio" /></label>}
-          {(mode === "login" || !inviteToken) && <label className="auth-field"><span>Work email</span><input name="email" type="email" autoComplete="email" required placeholder="you@company.com" /></label>}
-          {mode === "create" && inviteToken && <label className="auth-field"><span>Invited email</span><input value={invitation?.email ?? "Checking invitation…"} disabled readOnly /></label>}
-          <label className="auth-field"><span>Password</span><span className="password-control"><input name="password" type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={mode === "create" ? 8 : undefined} placeholder={mode === "login" ? "Enter your password" : "At least 8 characters"} /><button type="button" className="password-toggle" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}><span className="theme-icons" aria-hidden="true"><EyeOff className={showPassword ? "visible" : ""} size={17} /><Eye className={!showPassword ? "visible" : ""} size={17} /></span></button></span></label>
-          {mode === "login" && <div className="auth-options"><label className="remember-option"><input type="checkbox" name="remember" /><span>Remember me</span></label><button type="button" className="forgot-link" aria-expanded={showResetHelp} onClick={() => setShowResetHelp((shown) => !shown)}>Forgot password?</button></div>}
-          {showResetHelp && <p className="auth-inline-help" role="status">AtlasIQ does not currently support password resets. If you are still signed in on another device, you can change your password in Profile & preferences using your current password.</p>}
-          {error && <div className="form-alert" role="alert">{error}</div>}
-          <ConsentCheckbox id="auth-privacy-consent" />
-          <AnimatedButton variant="primary" className="auth-submit" aria-busy={busy} disabled={busy || Boolean(inviteToken && !invitation)}>{busy ? <><span className="spinner" />{mode === "login" ? "Signing in…" : "Setting things up…"}</> : mode === "login" ? "Sign in" : inviteToken ? "Join workspace" : "Create account"}<ArrowRight size={17} /></AnimatedButton>
-        </form>
-        {!inviteToken && <p className="auth-mode-prompt">{mode === "login" ? "New to AtlasIQ?" : "Already have an account?"}<button type="button" onClick={() => { setMode(mode === "login" ? "create" : "login"); setError(""); setShowPassword(false); }}>{mode === "login" ? "Create your workspace" : "Sign in"}</button></p>}
-        <p className="auth-terms">Use workspace data responsibly. Access is protected and activity is audited.</p>
-        <div className="auth-assurance"><KeyRound size={14} /> Protected session <span /> Workspace roles <span /> Audited access</div>
-      </div>
-      <p className="auth-legal">AtlasIQ · Decision intelligence for your team · <a href="/privacy-policy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/cookie-policy">Cookies</a> · <a href="/legal-notice">Legal notice</a></p>
-    </section>
-    <aside className="auth-showcase" aria-label="AtlasIQ product features">
-      <div className="showcase-top"><span className="showcase-brand"><span className="showcase-mark"><Activity size={17} /></span> BUILT FOR BETTER DECISIONS</span><span className="showcase-live"><i /> YOUR WORKSPACE</span></div>
-      <div className="showcase-content" aria-live="polite" aria-atomic="true">
-        <div className="showcase-visual" key={`visual-${slide}`}>
-          <div className="visual-window"><div className="visual-window-top"><span><i /><i /><i /></span><small>workspace overview</small><span className="visual-window-action"><ArrowUpRight size={14} /></span></div>
-            {slide === 0 ? <div className="visual-dashboard"><span className="visual-empty-icon"><Database size={23} /></span><b>Your data, your insights</b><span>Add a dataset to get started.</span></div> : slide === 1 ? <div className="visual-quality"><div className="quality-ring"><div><ShieldCheck size={21} /><small>YOUR DATA</small></div></div><div className="quality-lines"><span><i /> Completeness <b>Checked on upload</b></span><span><i /> Validity <b>Checked on upload</b></span><span><i /> Uniqueness <b>Checked on upload</b></span></div><div className="quality-caption"><ShieldCheck size={15} /> Checks run on your workspace data</div></div> : <div className="visual-report"><div className="report-preview-icon"><FileBarChart2 size={21} /></div><span className="report-preview-label">YOUR WORKSPACE</span><b>Reports built from verified analysis</b><p>Publish findings after analyzing your own data.</p><div className="report-preview-divider" /></div>}
+        <form className="account-form" onSubmit={submit}>
+          {!isLogin && <label className="account-field"><span>Full name</span><input name="name" autoComplete="name" required minLength={2} /></label>}
+          {!isLogin && !inviteToken && <label className="account-field"><span>Workspace name</span><input name="workspace" required minLength={2} /></label>}
+          {(isLogin || !inviteToken) && <label className="account-field"><span>Work email</span><span className="account-input"><Mail size={17} aria-hidden="true" /><input name="email" type="email" autoComplete="email" required /></span></label>}
+          {!isLogin && inviteToken && <label className="account-field"><span>Invited email</span><input value={invitation?.email ?? (error ? "Invitation unavailable" : "Checking invitation…")} disabled readOnly /></label>}
+          <div className="account-field">
+            <div className="account-field-title">
+              <label htmlFor="account-password">Password</label>
+              {isLogin && <button type="button" className="account-link" aria-expanded={showResetHelp} aria-controls="account-reset-help" onClick={() => setShowResetHelp((shown) => !shown)}>Forgot password?</button>}
+            </div>
+            <div className="account-input account-password">
+              <LockKeyhole size={17} aria-hidden="true" />
+              <input id="account-password" name="password" type={showPassword ? "text" : "password"} autoComplete={isLogin ? "current-password" : "new-password"} required minLength={isLogin ? undefined : 8} aria-describedby={isLogin ? undefined : "account-password-hint"} />
+              <button type="button" className="account-eye" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>
+                {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+              </button>
+            </div>
+            {!isLogin && <small id="account-password-hint">Use at least 8 characters.</small>}
           </div>
-        </div>
-        <div className="showcase-copy" key={`copy-${slide}`}><p>{activeFeature.eyebrow}</p><h2>{activeFeature.title}</h2><span>{activeFeature.body}</span></div>
+          {isLogin && <div id="account-reset-help" hidden={!showResetHelp} className="account-feedback" role="status">Password resets are unavailable. If you’re signed in on another device and know your current password, you can change it in Profile &amp; preferences.</div>}
+          {isLogin && <label className="account-remember"><input type="checkbox" name="remember" /><span>Keep me signed in</span></label>}
+          {error && <div className="account-feedback account-error" role="alert"><CircleHelp size={17} aria-hidden="true" /><span>{error}</span></div>}
+          <ConsentCheckbox id="auth-privacy-consent" />
+          <AnimatedButton type="submit" variant="primary" className="account-submit" icon={ArrowRight} loading={busy} disabled={Boolean(inviteToken && !invitation)}>
+            {busy ? (isLogin ? "Signing in…" : inviteToken ? "Joining workspace…" : "Creating account…") : isLogin ? "Sign in" : inviteToken ? "Join workspace" : "Create account"}
+          </AnimatedButton>
+        </form>
+        {!inviteToken && <p className="account-switch">{isLogin ? "New to AtlasIQ?" : "Already have an account?"} <button type="button" className="account-link" onClick={switchMode} disabled={busy}>{isLogin ? "Create an account" : "Sign in"}</button></p>}
       </div>
-      <div className="showcase-footer"><span className="feature-count">0{slide + 1} <i /> 03</span><div className="showcase-dots" role="tablist" aria-label="Product feature slides">{features.map((feature, index) => <button key={feature.label} type="button" role="tab" aria-label={`Show feature ${index + 1}: ${feature.label}`} aria-selected={slide === index} className={slide === index ? "active" : ""} onClick={() => setSlide(index)} />)}</div><span className="showcase-foot-label"><FeatureIcon size={15} /> {activeFeature.label}</span></div>
+      <footer className="account-footer" aria-label="Legal links">
+        <a href="/privacy-policy">Privacy</a><a href="/terms">Terms</a><a href="/cookie-policy">Cookies</a><a href="/legal-notice">Legal notice</a>
+      </footer>
+    </section>
+    <aside className="account-story" aria-label="About AtlasIQ">
+      <div className="account-art" aria-hidden="true">
+        <i /><i /><i /><i /><i /><i />
+      </div>
+      <div className="account-story-copy">
+        <h2>Make sense of your team’s data.</h2>
+        <p>Check your sources, explore trends, and share findings from one workspace.</p>
+      </div>
     </aside>
-    {signedOut && <div className="auth-signout-toast" role="status"><span><Check size={14} /></span>Signed out safely</div>}
+    {signedOut && <div className="auth-signout-toast" role="status"><span><Check size={14} /></span>Signed out</div>}
   </main>;
 }
 
@@ -947,7 +962,7 @@ function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeD
           <input type="checkbox" checked={assistantConsent} onChange={(event) => setAssistantConsent(event.target.checked)} />
           <span>I consent to this question and permitted workspace context being processed, including Gemini processing only when configured. Review the <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
         </label>
-        <form className="message-compose" onSubmit={send}><input aria-label={`Ask the ${roleLabels[role]} assistant`} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={experience.placeholder} maxLength={1000} /><button className="send-button" disabled={!assistantConsent || !question.trim() || busy} aria-label="Send question"><Send size={17} /></button></form>
+        <form className="message-compose" onSubmit={send}><input aria-label={`Ask the ${roleLabels[role]} assistant`} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={experience.placeholder} maxLength={1000} /><AnimatedButton variant="primary" className="send-button" icon={Send} loading={busy} disabled={!assistantConsent || !question.trim()} aria-label="Send question" /></form>
         <p className="ai-disclaimer"><LockKeyhole size={12} /> Raw dataset rows are not sent to the LLM. Retrieved workspace notes may be sent when Gemini is configured. Check answers against cited evidence.</p>
       </section>
       <aside className="assistant-side">
@@ -1016,10 +1031,10 @@ function QueryStudio({ datasets, result, onRun, onExport, busy }: { datasets: Da
     <div className="page-title-row"><div><p className="overline">ASK THE DATA DIRECTLY</p><h1>Query studio</h1><p className="page-lede">Read-only SQL for repeatable, verifiable analysis.</p></div><span className="query-safety"><LockKeyhole size={14} /> Read only · SELECT</span></div>
     <div className="query-layout"><aside className="surface-card schema-panel"><div className="schema-title"><Database size={16} /><b>Available sources</b></div>{datasets.map((dataset) => <div className="schema-dataset" key={dataset.id}><b><Table2 size={14} />{dataset.table_name}</b><small>{dataset.columns.join(" · ")}</small></div>)}<div className="query-tip"><CircleHelp size={15} /><span>Queries are parsed and limited to safe, read-only operations.</span></div></aside>
       <div className="query-main"><section className="surface-card editor-card"><div className="editor-top"><span><span className="editor-live" /> SQL editor</span><span>Ctrl + Enter to run</span></div><textarea spellCheck={false} aria-label="SQL query" placeholder={datasets.length ? "Write a SELECT query using one of the available sources." : "Upload a dataset to query its table."} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") onRun(query); }} /><div className="editor-actions"><span>{query.length} characters</span><AnimatedButton variant="primary" loading={busy} onClick={() => onRun(query)} disabled={busy || !datasets.length || !query.trim()}>{!busy && <Activity size={15} />}{busy ? "Running…" : "Run query"}</AnimatedButton></div></section>
-        {result && <section className="surface-card results-card"><div className="results-heading"><div><p className="overline">QUERY RESULTS</p><h2>{fmt.format(result.row_count)} rows <span>· {result.elapsed_ms} ms</span></h2></div><AnimatedButton variant="secondary" disabled={busy || exportState === "busy"} onClick={async () => {
+        {result && <section className="surface-card results-card"><div className="results-heading"><div><p className="overline">QUERY RESULTS</p><h2>{fmt.format(result.row_count)} rows <span>· {result.elapsed_ms} ms</span></h2></div><AnimatedButton variant="secondary" icon={exportState === "done" ? Check : Download} loading={exportState === "busy"} disabled={busy} onClick={async () => {
           setExportState("busy");
           setExportState(await onExport() ? "done" : "idle");
-        }}>{exportState === "busy" ? <span className="spinner" /> : exportState === "done" ? <Check size={15} /> : <Download size={15} />}{exportState === "busy" ? "Exporting..." : exportState === "done" ? "Export again" : "Export CSV"}</AnimatedButton></div><QuerySparkline result={result} /><div className="table-scroll"><table><thead><tr>{result.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody></table></div><div className="query-hash">Verified query · SHA-256 {result.query_hash}</div></section>}
+        }}>{exportState === "busy" ? "Exporting..." : exportState === "done" ? "Export again" : "Export CSV"}</AnimatedButton></div><QuerySparkline result={result} /><div className="table-scroll"><table><thead><tr>{result.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.columns.map((column) => <td key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody></table></div><div className="query-hash">Verified query · SHA-256 {result.query_hash}</div></section>}
       </div>
     </div>
   </div>;
@@ -1084,8 +1099,8 @@ function Assignments({ members }: { members?: TeamMember[] }) {
       <p>{item.assignee_name} ? Due <time dateTime={item.due_date}>{item.due_date}</time> ? {item.status.replaceAll("_", " ")}</p>
       {item.description && <p>{item.description}</p>}
       <div className="row-actions">{Object.entries(assignmentActions[item.status]).map(([status, label]) =>
-        <button key={status} className="button button-light" disabled={busy}
-          onClick={() => void update(`/api/assignments/${item.id}`, "PATCH", { status })}>{label}</button>)}</div>
+        <AnimatedButton key={status} variant="secondary" icon={status === "completed" ? Check : ArrowRight} disabled={busy}
+          onClick={() => void update(`/api/assignments/${item.id}`, "PATCH", { status })}>{label}</AnimatedButton>)}</div>
     </article>)}
   </section>;
 }
@@ -1243,7 +1258,7 @@ function ProfileView({ user, theme, onToggleTheme, onSaved }: { user: User; them
     <div className="page-title-row"><div><p className="overline">YOUR ACCOUNT</p><h1>Profile & preferences</h1><p className="page-lede">Keep your identity and sign-in details current across this workspace.</p></div><span className="profile-role-badge"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span></div>
     <div className="profile-layout">
       <section className="surface-card profile-identity-card"><div className="profile-hero"><Avatar name={name} src={displayedAvatar} className="profile-hero-avatar" /><div><p className="overline">{avatarRemoved ? "PICTURE REMOVED" : avatarPreview ? "NEW PREVIEW" : memberSince ? `MEMBER SINCE · ${memberSince}` : "PROFILE"}</p><h2>{name}</h2><p>{user.email}</p></div></div>{bio && <p className="profile-bio">{bio}</p>}<div className="profile-detail-list"><div><span>Workspace</span><b>{user.workspace?.name ?? "AtlasIQ workspace"}</b></div><div><span>Access level</span><b>{roleLabels[user.role]} · Admin-managed</b></div><div><span>Account status</span><b className="status-positive"><i /> Active</b></div></div><div className="profile-security-note"><ShieldCheck size={16} /><span><b>Workspace-scoped access</b><small>Your role and permissions are enforced by the AtlasIQ API.</small></span></div></section>
-      <form className="surface-card profile-form" onSubmit={submit}><div className="section-heading"><div><p className="overline">PERSONAL DETAILS</p><h2>Account information</h2></div><UserCircle size={19} /></div><div className={`profile-avatar-row ${avatarBusy ? "is-loading" : ""}`} aria-busy={avatarBusy}><Avatar name={name} src={displayedAvatar} className="profile-avatar-preview" /><div className="profile-avatar-controls"><label className="button button-light profile-avatar-button"><Upload size={15} />{avatarBusy ? "Processing…" : "Choose photo"}<input aria-label="Choose profile photo" type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarBusy} onChange={onSelectAvatar} /></label><button type="button" className="button button-light profile-avatar-remove" onClick={() => { setAvatarPreview(""); setAvatarRemoved(true); setAvatarError(""); }} disabled={avatarBusy || (!avatarPreview && !avatarRemoved)}>Remove photo</button><small>PNG, JPEG, or WebP · up to 2 MB · saved as a 256 × 256 JPEG</small></div>{avatarError && <div className="form-alert" role="alert">{avatarError}</div>}</div><label className="profile-field"><span>Display name</span><input value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required autoComplete="name" /></label><label className="profile-field"><span>Bio <small>Optional · 280 characters maximum</small></span><textarea value={bio} onChange={(event) => setBio(event.target.value)} maxLength={280} rows={3} aria-describedby="profile-bio-count" /></label><small id="profile-bio-count" className="profile-bio-count">{bio.length}/280</small><label className="profile-field"><span>Email address</span><input value={user.email} readOnly disabled autoComplete="email" /><small>Email changes are managed by your workspace administrator.</small></label><div className="profile-divider" /><div className="profile-form-heading"><KeyRound size={16} /><div><b>Change password</b><small>Leave these fields blank to keep your current password.</small></div></div><label className="profile-field"><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label><div className="profile-password-grid"><label className="profile-field"><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label><label className="profile-field"><span>Confirm password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label></div>{error && <div className="form-alert" role="alert">{error}</div>}{saved && <div className="profile-saved" role="status"><Check size={15} /> Profile updated successfully.</div>}<ConsentCheckbox id="profile-privacy-consent" /><div className="profile-form-actions"><div><p className="overline">APPEARANCE</p><span>Use {theme === "dark" ? "light" : "dark"} mode</span></div><button type="button" className="button button-light" onClick={onToggleTheme}>{theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}{theme === "dark" ? "Switch to light" : "Switch to dark"}</button><AnimatedButton variant="primary" loading={busy} icon={Check} disabled={busy}>{busy ? "Saving…" : "Save changes"}</AnimatedButton></div></form>
+      <form className="surface-card profile-form" onSubmit={submit}><div className="section-heading"><div><p className="overline">PERSONAL DETAILS</p><h2>Account information</h2></div><UserCircle size={19} /></div><div className={`profile-avatar-row ${avatarBusy ? "is-loading" : ""}`} aria-busy={avatarBusy}><Avatar name={name} src={displayedAvatar} className="profile-avatar-preview" /><div className="profile-avatar-controls"><label className="button button-light profile-avatar-button"><Upload size={15} />{avatarBusy ? "Processing…" : "Choose photo"}<input aria-label="Choose profile photo" type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarBusy} onChange={onSelectAvatar} /></label><AnimatedButton variant="secondary" icon={Trash2} type="button" className="profile-avatar-remove" onClick={() => { setAvatarPreview(""); setAvatarRemoved(true); setAvatarError(""); }} disabled={avatarBusy || (!avatarPreview && !avatarRemoved)}>Remove photo</AnimatedButton><small>PNG, JPEG, or WebP · up to 2 MB · saved as a 256 × 256 JPEG</small></div>{avatarError && <div className="form-alert" role="alert">{avatarError}</div>}</div><label className="profile-field"><span>Display name</span><input value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={80} required autoComplete="name" /></label><label className="profile-field"><span>Bio <small>Optional · 280 characters maximum</small></span><textarea value={bio} onChange={(event) => setBio(event.target.value)} maxLength={280} rows={3} aria-describedby="profile-bio-count" /></label><small id="profile-bio-count" className="profile-bio-count">{bio.length}/280</small><label className="profile-field"><span>Email address</span><input value={user.email} readOnly disabled autoComplete="email" /><small>Email changes are managed by your workspace administrator.</small></label><div className="profile-divider" /><div className="profile-form-heading"><KeyRound size={16} /><div><b>Change password</b><small>Leave these fields blank to keep your current password.</small></div></div><label className="profile-field"><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></label><div className="profile-password-grid"><label className="profile-field"><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label><label className="profile-field"><span>Confirm password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={newPassword ? 8 : undefined} autoComplete="new-password" /></label></div>{error && <div className="form-alert" role="alert">{error}</div>}{saved && <div className="profile-saved" role="status"><Check size={15} /> Profile updated successfully.</div>}<ConsentCheckbox id="profile-privacy-consent" /><div className="profile-form-actions"><div><p className="overline">APPEARANCE</p><span>Use {theme === "dark" ? "light" : "dark"} mode</span></div><AnimatedButton type="button" variant="secondary" icon={theme === "dark" ? Sun : Moon} onClick={onToggleTheme}>{theme === "dark" ? "Switch to light" : "Switch to dark"}</AnimatedButton><AnimatedButton variant="primary" loading={busy} icon={Check} disabled={busy}>{busy ? "Saving…" : "Save changes"}</AnimatedButton></div></form>
     </div>
   </div>;
 }
@@ -1269,6 +1284,7 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
   const [menuOpen, setMenuOpen] = useState(false);
   const mobileTrigger = useRef<HTMLButtonElement>(null);
   const drawerClose = useRef<HTMLButtonElement>(null);
+  const workspaceMain = useRef<HTMLElement>(null);
   const drawerWasOpen = useRef(false);
 
   useEffect(() => {
@@ -1278,10 +1294,23 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
     return () => mobile.removeEventListener("change", closeOnDesktop);
   }, []);
 
-  useEffect(() => {
-    if (menuOpen) drawerClose.current?.focus();
-    else if (drawerWasOpen.current && mobileTrigger.current?.getClientRects().length) mobileTrigger.current.focus();
+  useLayoutEffect(() => {
+    const main = workspaceMain.current;
+    if (!main) return;
+    // Move focus outside the workspace before its current focused element becomes inert.
+    if (menuOpen) drawerClose.current?.focus({ preventScroll: true });
+    main.inert = menuOpen;
+    if (!menuOpen && drawerWasOpen.current && mobileTrigger.current?.getClientRects().length) {
+      mobileTrigger.current.focus({ preventScroll: true });
+    }
     drawerWasOpen.current = menuOpen;
+    if (menuOpen) {
+      // Chromium can clear focus when an open follows a change to motion preferences.
+      const recoverFocus = window.setTimeout(() => {
+        if (document.activeElement === document.body) drawerClose.current?.focus({ preventScroll: true });
+      }, 80);
+      return () => window.clearTimeout(recoverFocus);
+    }
   }, [menuOpen]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [trashDatasets, setTrashDatasets] = useState<Dataset[]>([]);
@@ -1420,7 +1449,7 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
     const handleShortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (!document.querySelector('[role="dialog"]:not(.command-palette)')) {
+        if (!menuOpen && !document.querySelector('[role="dialog"]:not(.command-palette)')) {
           setPaletteQuery("");
           setPaletteOpen(open => !open);
         }
@@ -1428,9 +1457,20 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [user]);
+  }, [menuOpen]);
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (menuOpen && event.key === "Tab") {
+        const controls = [...(drawerClose.current?.closest("aside")?.querySelectorAll<HTMLElement>("button:not(:disabled), summary") ?? [])]
+          .filter(control => control.getClientRects().length && getComputedStyle(control).visibility === "visible");
+        const first = controls[0];
+        const last = controls.at(-1);
+        const edge = event.shiftKey ? first : last;
+        if (edge && document.activeElement === edge) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+      }
       if (event.key !== "Escape") return;
       if (paletteOpen) setPaletteOpen(false);
       else if (uploadReview) setUploadReview(null);
@@ -1695,7 +1735,7 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
       <div className="sidebar-bottom"><button type="button" className="help-card" onClick={() => { setView(canView(user, "assistant") ? "assistant" : "reports"); setMenuOpen(false); }}><span className="help-icon"><CircleHelp size={16} /></span><span><b>Need a hand?</b><small>Open a guided workspace view</small></span><ArrowRight size={14} /></button><div className="sidebar-profile"><button type="button" className="profile-summary-button" onClick={() => { setView("profile"); setMenuOpen(false); }} aria-label="Open profile and preferences"><Avatar name={user.name} src={user.avatar_url ?? ""} className="profile-avatar" /><span className="profile-meta"><b>{user.name}</b><small>{roleLabels[user.role]}</small></span></button><button className="profile-menu" title="Sign out" onClick={onSignOut} disabled={signingOut} aria-busy={signingOut} aria-label={signingOut ? "Signing out" : "Sign out"}>{signingOut ? <span className="spinner dark" aria-hidden="true" /> : <LogOut size={16} />}</button></div></div>
     </aside>
     <div className="mobile-backdrop" aria-hidden="true" onClick={() => setMenuOpen(false)} />
-    <main className="main-shell" inert={menuOpen}>
+    <main className="main-shell" ref={workspaceMain}>
       <header className="topbar">{(loading || actionBusy) && <div className="workspace-progress" aria-hidden="true" />}<div className="topbar-left"><button ref={mobileTrigger} className="mobile-menu" aria-expanded={menuOpen} aria-controls="workspace-navigation" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu size={19} /></button><div className="breadcrumbs"><span>{user.workspace?.name ?? "Workspace"}</span><ChevronRight size={13} /><b key={currentPage} className="breadcrumb-current">{currentPage}</b></div></div><div className="topbar-right"><button className="topbar-search palette-beacon" aria-label="Open command palette" aria-keyshortcuts="Control+K Meta+K" onClick={() => { setPaletteQuery(""); setPaletteOpen(true); }}><Search size={15} /><span>Find a workspace view</span><kbd>⌘ K</kbd></button><ThemeToggle theme={theme} onToggle={onToggleTheme} /><span className="topbar-divider" /><span className="role-chip"><span className={`role-dot ${user.role}`} />{roleLabels[user.role]}</span><button className="notification-button" title="Open workspace activity" aria-label="Open workspace activity" onClick={() => setView(user.role === "admin" ? "audit" : "reports")}><Bell size={17} /><i /></button><button type="button" className="top-avatar-button" onClick={() => setView("profile")} aria-label="Open profile and preferences" title="Open profile and preferences"><Avatar name={user.name} src={user.avatar_url ?? ""} className="top-avatar" /></button></div></header>
       <div className="content-area" id="workspace-content" tabIndex={-1} aria-busy={loading}>{loading && insight && <div className="refresh-feedback" role="status"><span className="spinner dark" />Refreshing evidence...</div>}{error && <div className="global-error" role="alert"><CircleHelp size={16} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={15} /></button></div>}{content}</div>
       <LegalFooter />
@@ -1773,7 +1813,7 @@ function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#090b10" : "#f7f8f5");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim());
     window.localStorage.setItem("atlasiq-theme", theme);
   }, [theme]);
 

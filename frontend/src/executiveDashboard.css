@@ -65,7 +65,7 @@
 .executive-admin > div { display: grid; align-content: center; gap: 4px; min-width: 0; }
 .executive-admin > div > span, .executive-threshold { color: var(--muted); font-size: 9px; }
 .executive-admin strong { color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.executive-admin .executive-alert { color: #b54735; }
+.executive-admin .executive-alert { color: var(--danger); }
 .executive-threshold > span { display: flex; align-items: center; gap: 5px; }
 .executive-threshold input { width: 70px; min-height: 32px; }
 .executive-threshold small { color: var(--subtle); font-size: 8px; font-weight: 500; }
@@ -84,8 +84,8 @@
 .executive-kpi > span:first-child { color: var(--muted); font-size: 10px; font-weight: 700; }
 .executive-kpi strong { overflow: hidden; color: var(--ink); font-size: 20px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
 .executive-kpi small { min-height: 14px; color: var(--subtle); font-size: 9px; }
-.executive-positive { color: #21744f !important; }
-.executive-negative, .executive-alert { color: #b54735 !important; }
+.executive-positive { color: var(--success) !important; }
+.executive-negative, .executive-alert { color: var(--danger) !important; }
 .executive-sparkline { width: 100%; height: 24px; margin: 1px 0; }
 .executive-history-missing { display: inline-flex; min-height: 24px; align-items: center; color: var(--subtle); font-size: 8px; }
 .executive-target-note { align-self: end; color: var(--subtle); font-size: 8px; }
@@ -184,7 +184,7 @@
   body:has(.executive-dashboard) * { visibility: hidden; }
   body:has(.executive-dashboard) .executive-dashboard,
   body:has(.executive-dashboard) .executive-dashboard * { visibility: visible; }
-  body:has(.executive-dashboard) .executive-dashboard { position: absolute; inset: 0; width: 100%; background: #fff; color: #17232a; }
+  body:has(.executive-dashboard) .executive-dashboard { position: absolute; inset: 0; width: 100%; background: var(--paper); color: var(--ink); }
   .executive-controls, .executive-admin, .executive-table-controls, .executive-table-footer { display: none !important; }
   .executive-dashboard { break-inside: auto; }
   .executive-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }

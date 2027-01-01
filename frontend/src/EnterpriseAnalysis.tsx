@@ -1,4 +1,4 @@
-import { BarChart3, ChartNoAxesCombined, Download, Filter, FolderOpen, Pin, Printer, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { BarChart3, ChartNoAxesCombined, Download, Filter, FolderOpen, Pin, Printer, RotateCcw, Save, Trash2 } from "lucide-react";
 import { analysisColors as colors, analysisPaint } from "./components/ChartPaint";
 import { AnimatedButton } from "./components/motion/AnimatedButton";
 import { ReactNode, useEffect, useState } from 'react';
@@ -179,8 +179,8 @@ export function EnterpriseAnalysis({ datasetId, revision, request }: { datasetId
   const exportCsv = () => saveFile('atlasiq-analysis.csv', [['section', 'label', 'value'], ...Object.entries(a.stats).map(([key, value]) => ['statistics', key, value]), ...a.ranking.map(p => ['ranking', p.label, p.value]), ...a.trend.map(p => ['monthly sum', p.label, p.value]), ...pinned.flatMap(widget => widget.chart.data.map(point => [`pinned: ${widget.title}`, point.label, point.value]))].map(row => row.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
   return <section className={`enterprise-analysis ${showFinalReport ? 'final-report-mode' : ''}`} aria-label="Enterprise analytics and final report" aria-busy={loading}>
     <div className="analysis-actions">
-      <AnimatedButton variant="secondary" icon={BarChart3} disabled={saveBusy || loading || !!error || !revision} onClick={() => void accessSavedAnalysis(true)}>Save settings</AnimatedButton>
-      <AnimatedButton variant="secondary" icon={BarChart3} disabled={saveBusy} onClick={() => void accessSavedAnalysis(false)}>Load saved settings</AnimatedButton>
+      <AnimatedButton variant="secondary" icon={Save} disabled={saveBusy || loading || !!error || !revision} onClick={() => void accessSavedAnalysis(true)}>Save settings</AnimatedButton>
+      <AnimatedButton variant="secondary" icon={FolderOpen} disabled={saveBusy} onClick={() => void accessSavedAnalysis(false)}>Load saved settings</AnimatedButton>
       {saveMessage && <span role="status">{saveMessage}</span>}
     </div>
     <div className="analysis-heading"><div><p className="overline">DETERMINISTIC ANALYTICS · FINAL REPORT</p><h2>{a.dataset.name}</h2><p>{fmt(a.rowCount)} of {fmt(a.dataset.sourceRows)} source rows · Snapshot {asOf}</p></div><div className="analysis-actions"><AnimatedButton variant="secondary" icon={Download} disabled={loading || !!error} onClick={exportJson}>JSON</AnimatedButton><AnimatedButton variant="secondary" icon={Download} disabled={loading || !!error} onClick={exportCsv}>CSV</AnimatedButton><AnimatedButton variant="secondary" icon={Printer} disabled={loading || !!error} onClick={() => window.print()}>Print / PDF</AnimatedButton></div></div>
@@ -191,7 +191,7 @@ export function EnterpriseAnalysis({ datasetId, revision, request }: { datasetId
       {(['metric', 'dimension', 'segment', 'date', 'second'] as const).map(key => <label key={key}>{key === 'second' ? 'Y measure' : key}<select value={options[key] ?? a.mapping[key] ?? ''} onChange={e => { if (key === 'dimension') { setTestGroupDraft({ left: '', right: '' }); change({ dimension: e.target.value, filters: {}, testGroups: undefined }); } else change({ [key]: e.target.value }); }}><option value="">Auto-map</option>{(key === 'dimension' || key === 'segment' ? dimensions : key === 'date' ? fields('timestamp') : fields('numeric_')).map(c => <option key={c.name}>{c.name}</option>)}</select></label>)}
       {a.mapping.date && <><label>From<input type="date" value={options.start ?? ''} onChange={e => change({ start: e.target.value })} /></label><label>Through<input type="date" value={options.end ?? ''} onChange={e => change({ end: e.target.value })} /></label></>}
       <label>Target<input type="number" min="0.01" step="any" value={options.target ?? ''} onChange={e => change({ target: e.target.value ? Number(e.target.value) : undefined })} /></label>
-      <AnimatedButton variant="secondary" icon={BarChart3} onClick={() => setOptions({})}>Reset all</AnimatedButton>
+      <AnimatedButton variant="secondary" icon={RotateCcw} onClick={() => setOptions({})}>Reset all</AnimatedButton>
     </div>
     {mode !== 'ai' && <Panel title="Analyst chart builder" note="Configure a deterministic chart from the filtered source rows. Your configuration remains intact when switching modes.">
       <div className="analysis-filters">
@@ -204,7 +204,7 @@ export function EnterpriseAnalysis({ datasetId, revision, request }: { datasetId
       </div>
       <div className="analysis-actions">
         <AnimatedButton variant="primary" icon={ChartNoAxesCombined} loading={loading} disabled={loading || !chartX || (builderDraft.aggregation !== 'COUNT' && !chartY) || (builderDraft.aggregation === 'YOY_PCT' && a.schema.find(field => field.name === chartX)?.semantic !== 'timestamp')} onClick={applyBuilder}>Calculate chart</AnimatedButton>
-        <AnimatedButton variant="secondary" icon={BarChart3} disabled={!filterField || !filterValue || (Object.keys(options.filters ?? {}).length >= 10 && !options.filters?.[filterField])} onClick={() => change({ filters: { ...options.filters, [filterField]: filterValue } })}>Apply filter</AnimatedButton>
+        <AnimatedButton variant="secondary" icon={Filter} disabled={!filterField || !filterValue || (Object.keys(options.filters ?? {}).length >= 10 && !options.filters?.[filterField])} onClick={() => change({ filters: { ...options.filters, [filterField]: filterValue } })}>Apply filter</AnimatedButton>
         <AnimatedButton variant="secondary" icon={FolderOpen} disabled={!pinned.length} aria-expanded={showFinalReport} onClick={() => setShowFinalReport(value => !value)}>Final Report ({pinned.length})</AnimatedButton>
       </div>
       {a.customChart && <Panel title={`${a.customChart.aggregation} ${a.customChart.y ?? 'records'} by ${a.customChart.x}`} note={`${a.customChart.data.length || a.customChart.points.length} plotted points${a.customChart.truncated ? ' · display capped' : ''}. Server-calculated from the current filters.`}>

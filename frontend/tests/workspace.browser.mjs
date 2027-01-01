@@ -47,6 +47,42 @@ async function until(expression) {
   for (let i = 0; i < 100; i++) { if (await evaluate(expression)) return; await delay(100); }
   throw new Error(`Browser condition timed out: ${expression}`);
 }
+
+// Measure rendered colors, including translucent surfaces and CSS color mixing.
+function findLowContrast(checks) {
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  function rgba(color) {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data;
+  }
+  const composite = (top, bottom) => bottom.map((value, i) => value + (top[i] - value) * top[3] / 255);
+  const luminance = rgb => rgb.map(value => value / 255)
+    .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+    .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
+  return checks.flatMap(([selector, property = "color", minimum = 4.5]) => {
+    const nodes = [...document.querySelectorAll(selector)].filter(node => node.getClientRects().length && getComputedStyle(node).visibility === "visible");
+    if (!nodes.length) return [{ selector, missing: true }];
+    return nodes.flatMap(node => {
+      const stack = [];
+      for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
+        stack.push(rgba(getComputedStyle(ancestor).backgroundColor));
+      }
+      const background = stack.reverse().reduce((bottom, top) => composite(top, bottom), [255, 255, 255]);
+      const style = property === "placeholder" ? getComputedStyle(node, "::placeholder") : getComputedStyle(node);
+      const foreground = composite(rgba(style[property === "placeholder" ? "color" : property]), background);
+      const levels = [luminance(foreground), luminance(background)];
+      const ratio = (Math.max(...levels) + .05) / (Math.min(...levels) + .05);
+      return ratio >= minimum ? [] : [{ selector, property, ratio, text: node.textContent.trim().slice(0, 40) }];
+    });
+  });
+}
+
+async function assertContrast(checks, label) {
+  const failures = await evaluate(`(${findLowContrast})(${JSON.stringify(checks)})`);
+  assert.deepEqual(failures, [], label);
+}
 async function request(endpoint, body, cookie) {
   const response = await fetch(base + endpoint, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ", ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
   const json = await response.json();
@@ -83,11 +119,11 @@ try {
   await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: base });
-  await until('Boolean(document.querySelector(".auth-form .consent-checkbox"))');
+  await until('Boolean(document.querySelector(".account-form .consent-checkbox"))');
   for (const width of [1440, 820, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 844 : 1000, deviceScaleFactor: 1, mobile: false });
     const consentLayout = await evaluate(`(() => {
-      const label = document.querySelector(".auth-form .consent-checkbox");
+      const label = document.querySelector(".account-form .consent-checkbox");
       const checkbox = label.querySelector("input").getBoundingClientRect();
       const copy = label.querySelector("span").getBoundingClientRect();
       return {
@@ -97,41 +133,102 @@ try {
         checkboxY: checkbox.y,
         copyY: copy.y,
         overflowX: document.documentElement.scrollWidth > innerWidth,
-        showcase: getComputedStyle(document.querySelector(".auth-showcase")).display,
+        showcase: getComputedStyle(document.querySelector(".account-story")).display,
       };
     })()`);
     assert.equal(consentLayout.display, "flex");
     assert.ok(consentLayout.copyX > consentLayout.checkboxX, `Consent copy sits beside its checkbox at ${width}px`);
     assert.ok(Math.abs(consentLayout.copyY - consentLayout.checkboxY) < 8, `Consent copy aligns with its checkbox at ${width}px`);
     assert.equal(consentLayout.overflowX, false, `Sign-in has no horizontal overflow at ${width}px`);
-    assert.equal(consentLayout.showcase, width > 980 ? "flex" : "none", `Product preview adapts at ${width}px`);
+    assert.equal(consentLayout.showcase, width > 900 ? "flex" : "none", `Product preview adapts at ${width}px`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await delay(100);
-  assert.equal(await evaluate('getComputedStyle(document.querySelector(".visual-window")).transform'), "none");
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".account-inner")).animationName'), "none");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const initialAuthTheme = await evaluate("document.documentElement.dataset.theme");
+  const authColors = [
+    [".account-heading h1"], [".account-heading p"], [".account-field > span:first-child"],
+    [".account-form input[name=email]"], [".account-form input[name=email]", "borderTopColor", 3],
+    [".account-submit"], [".account-switch button"], [".account-footer a"], [".account-story h2"],
+  ];
+  await assertContrast(authColors, "Account contrast in initial theme");
   if (initialAuthTheme !== "dark") {
     await evaluate('document.querySelector(".theme-toggle").click()');
     await until('document.documentElement.dataset.theme === "dark"');
   }
-  const darkPlaceholderContrast = await evaluate(`(() => {
-    const input = document.querySelector(".auth-form .auth-field input");
-    const color = getComputedStyle(input, "::placeholder").color.match(/[\\d.]+/g).slice(0, 3).map(Number);
-    const background = getComputedStyle(input).backgroundColor.match(/[\\d.]+/g).slice(0, 3).map(Number);
+  const darkFieldContrast = await evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('.account-form input[name="email"]'));
+    const rgb = value => value.match(/[\\d.]+/g).slice(0, 3).map(Number);
     const luminance = ([r, g, b]) => [r, g, b].map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
-    const foregroundLuminance = luminance(color);
-    const backgroundLuminance = luminance(background);
-    return (Math.max(foregroundLuminance, backgroundLuminance) + .05) / (Math.min(foregroundLuminance, backgroundLuminance) + .05);
+    const foreground = luminance(rgb(style.color));
+    const background = luminance(rgb(style.backgroundColor));
+    return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
   })()`);
-  assert.ok(darkPlaceholderContrast >= 4.5, `Dark-theme placeholder contrast ${darkPlaceholderContrast.toFixed(2)}:1`);
+  assert.ok(darkFieldContrast >= 4.5, `Dark-theme field contrast ${darkFieldContrast.toFixed(2)}:1`);
+  if (initialAuthTheme === "dark") {
+    await evaluate('document.querySelector(".theme-toggle").click()');
+    await until('document.documentElement.dataset.theme === "light"');
+  }
+  await delay(250);
+  await assertContrast(authColors, "Account contrast after switching theme");
   if (initialAuthTheme !== "dark") {
     await evaluate('document.querySelector(".theme-toggle").click()');
     await until(`document.documentElement.dataset.theme === ${JSON.stringify(initialAuthTheme)}`);
   }
-  console.log("PASS sign-in consent alignment, responsive layouts, and reduced-motion behavior");
-  const admin = await request("/api/auth/register", { name: "Browser Reviewer", email: "reviewer@browser.test", password: "BrowserTest123!", workspace_name: "Browser test workspace" });
+  await screenshot("sign-in-desktop");
+  await evaluate('document.querySelector(".account-field-title button").click()');
+  await until('!document.querySelector("#account-reset-help").hidden');
+  await evaluate('document.querySelector(".account-eye").click()');
+  assert.equal(await evaluate('document.querySelector("#account-password").type'), "text");
+  await evaluate('document.querySelector(".account-switch button").click()');
+  await until('document.activeElement.id === "account-title" && document.activeElement.textContent === "Create your account"');
+  assert.equal(await evaluate('document.querySelector("#account-password").minLength'), 8);
+  assert.equal(await evaluate('document.querySelector("#account-password").type'), "password");
+  for (const width of [1440, 820, 390, 320]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".account-submit").getBoundingClientRect().right <= innerWidth'), `Sign-up fits at ${width}px`);
+  }
+  await screenshot("create-account-mobile");
+  await evaluate('document.querySelector(".account-switch button").click()');
+  await until('document.activeElement.id === "account-title" && document.activeElement.textContent === "Sign in to AtlasIQ"');
+  assert.ok(await evaluate('document.querySelector("#account-reset-help").hidden'));
+  await screenshot("sign-in-mobile");
+  await evaluate('document.querySelector(".account-switch button").click()');
+  await until('Boolean(document.querySelector(".account-form input[name=workspace]"))');
+  await evaluate(`(() => {
+    const form = document.querySelector(".account-form");
+    form.elements.name.value = "Browser Reviewer";
+    form.elements.workspace.value = "Browser test workspace";
+    form.elements.email.value = "reviewer@browser.test";
+    form.elements.password.value = "BrowserTest123!";
+    form.elements.privacy_consent.checked = true;
+    form.requestSubmit();
+  })()`);
+  await until('Boolean(document.querySelector(".app-frame"))');
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await evaluate('document.querySelector(".profile-menu").click()');
+  await until('Boolean(document.querySelector(".account-form"))');
+  await evaluate(`(() => {
+    const form = document.querySelector(".account-form");
+    form.elements.email.value = "reviewer@browser.test";
+    form.elements.password.value = "InvalidPassword";
+    form.elements.privacy_consent.checked = true;
+    form.requestSubmit();
+  })()`);
+  await until('Boolean(document.querySelector(".account-form [role=alert]"))');
+  await evaluate(`(() => {
+    const form = document.querySelector(".account-form");
+    form.elements.password.value = "BrowserTest123!";
+    form.requestSubmit();
+  })()`);
+  await until('Boolean(document.querySelector(".app-frame"))');
+  const { cookies } = await send("Network.getCookies", { urls: [base] });
+  const sessionCookie = cookies.find(({ name }) => name === "atlasiq_session");
+  assert.ok(sessionCookie?.httpOnly);
+  const admin = { cookie: `${sessionCookie.name}=${sessionCookie.value}` };
+  console.log("PASS sign-in and sign-up layouts, consent, mode switching, password visibility, error feedback, reduced motion, and live registration and sign-in");
   await session(admin.cookie);
   if (await evaluate('document.documentElement.dataset.theme === "dark"')) await evaluate('document.querySelector(".theme-toggle").click()');
   assert.match(await evaluate('document.querySelector(".dashboard-empty").textContent'), /No data/);
@@ -153,6 +250,41 @@ try {
   await until('document.querySelector(".palette-results button")?.textContent === "Audit trail"');
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   await until('!document.querySelector(".command-palette") && location.hash === "#audit"');
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await evaluate('document.querySelector(".mobile-menu").click()');
+  await until('document.querySelector(".main-shell").inert && document.activeElement.matches(".drawer-close")');
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", modifiers: 8, windowsVirtualKeyCode: 9 });
+  await until('document.activeElement.matches(".profile-menu")');
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await until('!document.querySelector(".main-shell").inert && document.activeElement.matches(".mobile-menu")');
+  await until('getComputedStyle(document.querySelector(".mobile-backdrop")).visibility === "hidden"');
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await evaluate('document.querySelector(".mobile-menu").click()');
+  try {
+    await until('document.activeElement.matches(".drawer-close")');
+  } catch (error) {
+    const state = await evaluate(`(() => {
+      const close = document.querySelector(".drawer-close");
+      const focus = document.activeElement.tagName + "." + document.activeElement.className;
+      close.focus();
+      return {
+      width: innerWidth,
+      mobile: matchMedia("(max-width: 700px)").matches,
+      open: document.querySelector(".app-frame").dataset.navigationOpen,
+      focus, manualFocus: document.activeElement === close,
+      rect: close.getBoundingClientRect().toJSON(),
+      inert: Boolean(close.closest("[inert]")),
+      visibility: getComputedStyle(close).visibility
+      };
+    })()`);
+    throw new Error(`Reduced-motion drawer focus failed (${JSON.stringify(state)})`, { cause: error });
+  }
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".sidebar")).transitionProperty'), "none");
+  await evaluate('document.querySelector(".drawer-close").click()');
+  await until('document.activeElement.matches(".mobile-menu")');
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  console.log("PASS mobile drawer focus containment, Escape, and focus restoration");
   console.log("PASS collapsible sidebar and keyboard command palette");
   const roles = { admin: admin.cookie };
   for (const role of ["analyst", "stakeholder"]) {
@@ -220,6 +352,24 @@ try {
   assert.equal(globalFilter, true);
   await evaluate('document.querySelector(".content-area").scrollTop = document.querySelector(".content-area").scrollHeight');
   await until('Boolean(document.querySelector(".role-visual-grid"))');
+  const workspaceColors = [
+    [".main-nav button.active"], [".sidebar .profile-meta small"], [".topbar .breadcrumbs b"],
+    [".metric-card .metric-value"], [".metric-card .metric-note"], [".overview-assistant .button"],
+    [".executive-controls select"], [".executive-search input", "placeholder"],
+    [".executive-controls select", "borderTopColor", 3],
+  ];
+  await assertContrast(workspaceColors, "Workspace contrast in light mode");
+  await evaluate('document.querySelector(".theme-toggle").click()');
+  await until('document.documentElement.dataset.theme === "dark"');
+  await delay(250);
+  await assertContrast(workspaceColors, "Workspace contrast in dark mode");
+  await evaluate('document.querySelector(".theme-toggle").click()');
+  await until('document.documentElement.dataset.theme === "light"');
+  await until('Boolean(document.querySelector(".role-visual-grid .recharts-bar-rectangle path"))');
+  assert.ok(await evaluate(`(() => {
+    const fill = document.querySelector(".role-visual-grid .recharts-bar-rectangle path")?.getAttribute("fill");
+    return fill?.startsWith("url(#atlasiq-primary-vertical)") && Boolean(document.getElementById("atlasiq-primary-vertical"));
+  })()`), "Source-health bars reference the shared gradient");
   assert.ok(await evaluate('document.querySelector(".metric-grid").compareDocumentPosition(document.querySelector(".role-visual-grid")) & Node.DOCUMENT_POSITION_FOLLOWING'), "Overview metrics precede visualizations in reading order");
   await evaluate('document.querySelector(".content-area").scrollTop = 500');
   await delay(120);

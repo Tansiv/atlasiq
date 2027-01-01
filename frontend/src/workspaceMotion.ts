@@ -4,11 +4,6 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 export function useWorkspaceMotion() {
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const pulse = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target.closest("button") : null;
-      if (!target || target.disabled || reduced.matches) return;
-      target.animate([{ scale: "1" }, { scale: ".97" }, { scale: "1" }], { duration: 180 });
-    };
     const elastic = (event: WheelEvent) => {
       if (reduced.matches || !(event.target instanceof Element)) return;
       const target = event.target.closest<HTMLElement>(".table-scroll, .sidebar, .message-list");
@@ -94,7 +89,6 @@ export function useWorkspaceMotion() {
       }
     };
     document.addEventListener("invalid", invalid, true);
-    document.addEventListener("click", pulse);
     document.addEventListener("wheel", elastic, { passive: true });
     document.addEventListener("touchstart", touchStart, { passive: true });
     document.addEventListener("touchend", touchEnd, { passive: true });
@@ -102,7 +96,6 @@ export function useWorkspaceMotion() {
     return () => {
       observer.disconnect();
       document.removeEventListener("invalid", invalid, true);
-      document.removeEventListener("click", pulse);
       document.removeEventListener("wheel", elastic);
       document.removeEventListener("touchstart", touchStart);
       document.removeEventListener("touchend", touchEnd);

@@ -2,6 +2,10 @@
 
 ## Done
 
+- Redesigned sign-in and the shared account creation and invitation layout. Added a single mode switch, persistent labels, and reduced-motion-aware feedback while retaining the existing authentication flow.
+
+- Unified workspace action variants and loading indicators. Added keyboard containment and focus restoration to the mobile navigation drawer, tightened route and panel spacing, and shared SVG gradients and tooltip styling across analytics views.
+
 - Documented `http://127.0.0.1:3000` as the official local application URL; clarified that Vite's `5173` is optional hot-reload mode.
 - Workspace pages use a viewport-locked shell with a fixed backdrop and independent content-pane scrolling; the header and sidebar stay in place on long views.
 - Added workspace navigation and feedback motion, including a keyboard command palette, collapsible sidebar, inspection drawer, animated catalog sorting, chart feedback, and stacked notifications. Assistant replies reveal after the existing API response arrives.

@@ -1,5 +1,27 @@
 # Workspace frontend design
 
+## Account access
+
+Sign-in, registration, and invitations share `AuthScreen` and submit through the existing mode-specific API paths. The previous screen repeated the account switch and rotated product previews beside the form. The redesigned desktop layout pairs a static product panel with the form. Narrow viewports show the form, theme control, and legal links in a single column.
+
+Each field has a persistent label. Registration displays its password minimum beside the field. The single account switch moves focus to the new heading and resets the previous mode’s password visibility and recovery disclosure. Native validation, consent, and server errors retain their existing behavior. Entrance and control motion follow the system reduced-motion preference.
+
+## UI inventory and shared presentation
+
+| Surface | Entry point and layout | Navigation, actions, and plots |
+| --- | --- | --- |
+| Sign in, registration, invitation | `AuthScreen` at the application entry | Auth tabs, credential form, theme toggle, and consent links |
+| Privacy, terms, cookie policy, legal notice | `LegalPage` at the four public document paths | Shared legal layout and footer links |
+| Overview | `#overview`, portal-specific metrics and actions above the analytical sections | Executive trend, contribution bridge, Pareto, and quadrant; role-specific bars and authorship donut; category, time-series, histogram, and exploratory grids |
+| Data catalog and Trash | `#catalog`, searchable table, selection toolbar, and dialogs | Import, inspect, combine, delete, and restore; the inspection drawer contains the enterprise chart builder, statistical views, map, and pinned report |
+| Query Studio | `#sql`, editor and result panel | Run and export actions, result table, and numeric sparkline |
+| Reports and Assistant | `#reports` and `#assistant` | Expandable reports and downloads; conversation composer and knowledge controls |
+| Team, Audit, Profile | `#team`, `#audit`, and `#profile` | Role and assignment controls, audit table, and account settings |
+
+The top bar and sidebar share the server-provided navigation contract. At mobile widths the drawer contains keyboard focus, disables interaction with the workspace behind it, and returns focus to its trigger on close. The active pill follows the current route in each navigation group.
+
+`AnimatedButton` takes a semantic variant, a Lucide icon, and a loading flag. Loading replaces the leading icon with a busy indicator and prevents duplicate activation. Route entrances use a short capped stagger, and chart cards use a shallow perspective lift on fine pointers. Shared SVG paint definitions provide series gradients, and Recharts handles chart motion using its reduced-motion-aware animation mode. Tooltips share theme tokens while keeping their chart-specific labels and formatters.
+
 The React 19 application retains its API client, server portal contract, capability guards, and data state in `frontend/src/main.tsx`. This redesign adds no dependencies or API changes. The existing profile and avatar changes are preserved.
 
 ## Roles and navigation
