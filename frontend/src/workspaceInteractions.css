@@ -80,3 +80,53 @@ html[data-theme] .app-frame .animated-nav > button.active { background: transpar
 .query-sparkline-chart { width: min(200px, 100%); height: 44px; }
 .palette-beacon { animation: palette-beacon 700ms ease-out 2; }
 @keyframes palette-beacon { 50% { outline: 2px solid var(--accent); outline-offset: 3px; } }
+
+.button.button-ghost {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink);
+  box-shadow: none;
+}
+.button-loader { flex: none; animation: button-turn .85s linear infinite; }
+@keyframes button-turn { to { transform: rotate(1turn); } }
+
+.page-enter, .executive-dashboard { min-width: 0; }
+.page-enter > .page-title-row { align-items: baseline; gap: clamp(12px, 2vw, 28px); flex-wrap: wrap; }
+.page-enter :is(.surface-card, .table-scroll), .legal-document { min-width: 0; }
+.legal-document p { max-inline-size: 72ch; }
+.topbar .breadcrumbs { min-width: 0; }
+.topbar .breadcrumbs b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.recharts-default-tooltip {
+  background: var(--paper) !important;
+  color: var(--ink);
+  border: 1px solid var(--line) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 13%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.recharts-line-curve, .recharts-area-curve { filter: drop-shadow(0 2px 1px color-mix(in srgb, var(--ink) 14%, transparent)); }
+@media (hover: hover) {
+  .button:not(:disabled):hover, .topbar button:hover {
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .button:not(:disabled):active { scale: .97; }
+  :is(.page-enter, .executive-dashboard) > :is(section, article, header, .page-title-row),
+  .auth-form-wrap, .legal-document { animation: workspace-in 210ms ease-out backwards; }
+  :is(.page-enter, .executive-dashboard) > :nth-child(2) { animation-delay: 35ms; }
+  :is(.page-enter, .executive-dashboard) > :nth-child(3) { animation-delay: 70ms; }
+  @media (hover: hover) and (pointer: fine) {
+    .metric-card { transition: transform 180ms ease-out; }
+    .metric-card:hover { transform: perspective(950px) translateY(-2px) rotateX(1.5deg); }
+  }
+  @media (max-width: 700px) {
+    .sidebar:not(.open) { transition: transform 200ms ease, visibility 0s 200ms; }
+    .sidebar.open { transition: transform 200ms ease; }
+    .mobile-backdrop { animation: backdrop-in 180ms ease-out; }
+  }
+}
+@keyframes backdrop-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .button-loader, .auth-page *, .legal-page * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

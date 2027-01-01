@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { snappySpring, bouncySpring, dataEase, staggerContainer } from "../../lib/motion";
-import { Sparkles, X, TrendingUp } from "lucide-react";
+import { motion } from "framer-motion";
+import { snappySpring, bouncySpring, dataEase } from "../../lib/motion";
+import { Sparkles, X } from "lucide-react";
 
 export function AnimatedMetric({
   value,

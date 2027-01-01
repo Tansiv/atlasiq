@@ -1783,4 +1783,91 @@ html[data-theme] .content-area :is(.finding p, .report-info small, .evidence-str
 .report-info small { font-size: 11px; }
 .reports-card { align-self: start; }
 html[data-theme] :is(.role-action-card, .role-command-fact) { background: var(--canvas); }
+
+/* Give the sign-in task a clearer lead and the product preview real depth. */
+.auth-page { grid-template-columns: minmax(0, 1.06fr) minmax(0, .94fr); }
+.auth-form-wrap {
+  border-color: #dce4ef;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 22px 54px rgba(23, 32, 51, .12), 0 3px 10px rgba(23, 32, 51, .05);
+}
+.auth-heading h1 { letter-spacing: -.04em; }
+.auth-heading > p:last-child { color: #526173; }
+.auth-form .auth-field { font-size: 12px; }
+.auth-form .auth-field > input, .password-control { min-height: 48px; }
+.auth-form .auth-field > input { font-size: 13px; }
+.auth-form .consent-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+.auth-form .consent-checkbox input {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  flex: 0 0 16px;
+  margin: 2px 0 0;
+  padding: 0;
+}
+html[data-theme] .auth-form .auth-field input::placeholder { color: var(--muted); opacity: 1; }
+.auth-switch button { min-height: 44px; }
+.password-toggle { width: 44px; height: 44px; }
+.auth-submit { min-height: 48px; }
+.auth-terms, .auth-assurance { font-size: 10px; }
+.auth-showcase {
+  background:
+    radial-gradient(75% 62% at 78% 15%, rgba(59, 130, 246, .16), transparent 72%),
+    #172033;
+}
+.showcase-visual { isolation: isolate; perspective: 1400px; transform-style: preserve-3d; }
+.showcase-visual::before {
+  position: absolute;
+  z-index: -1;
+  inset: 13px -9px -10px 12px;
+  border: 1px solid rgba(191, 219, 254, .16);
+  border-radius: 17px;
+  background: #22314a;
+  box-shadow: 0 26px 52px rgba(5, 12, 24, .24);
+  content: "";
+  transform: rotateY(-5deg) rotateX(2deg) translateZ(-22px);
+}
+.visual-window {
+  border-color: rgba(191, 219, 254, .28);
+  box-shadow: 0 30px 60px rgba(5, 12, 24, .32), inset 0 1px rgba(255, 255, 255, .1);
+  transform: rotateY(-5deg) rotateX(2deg) translateZ(12px);
+  transform-style: preserve-3d;
+}
+html[data-theme="dark"] .auth-form-wrap {
+  border-color: #2b3a51;
+  background: #141d2c;
+  box-shadow: 0 24px 58px rgba(0, 0, 0, .32), 0 3px 10px rgba(0, 0, 0, .18);
+}
+html[data-theme="dark"] .auth-heading > p:last-child { color: #b7c3d3; }
+html[data-theme="dark"] .auth-form .auth-field > input,
+html[data-theme="dark"] .password-control { border-color: #3a4659; background: #1c2839; color: var(--ink); }
+html[data-theme="dark"] .auth-form .auth-field > input:hover,
+html[data-theme="dark"] .password-control:hover { border-color: #52657c; background: #202d40; }
+html[data-theme="dark"] .auth-form .auth-field > input:focus,
+html[data-theme="dark"] .password-control:focus-within {
+  border-color: #93c5fd;
+  background: #202d40;
+  box-shadow: 0 0 0 4px rgba(96, 165, 250, .16);
+}
+html[data-theme="dark"] .password-toggle { color: #b7c3d3; }
+html[data-theme="dark"] .password-toggle:hover { background: rgba(255, 255, 255, .08); color: #f1f5f9; }
+@media (max-width: 980px) {
+  .auth-page { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .auth-form-wrap { border-radius: 18px; padding: 23px 20px; }
+  .auth-form .auth-field > input, .password-control { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .showcase-visual::before, .visual-window { transform: none; }
+}
 html[data-theme] .role-action-card.primary { background: var(--accent-soft); }

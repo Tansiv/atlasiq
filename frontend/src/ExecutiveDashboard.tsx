@@ -1,3 +1,4 @@
+import { AnimatedButton } from "./components/motion/AnimatedButton";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UIEvent } from "react";
 import {
@@ -200,9 +201,9 @@ function Dashboard({ insight, role, isAdmin, datasets, members, events }: Props)
           <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search categories" aria-label="Filter executive dashboard categories" />
         </label>
         <div className="executive-export" aria-label="Export executive summary">
-          <button className="button button-light" type="button" onClick={exportCsv}>CSV</button>
-          <button className="button button-light" type="button" onClick={exportJson}>JSON</button>
-          <button className="button button-light" type="button" onClick={() => window.print()}>PDF / Print</button>
+          <AnimatedButton variant="secondary" type="button" onClick={exportCsv}>CSV</AnimatedButton>
+          <AnimatedButton variant="secondary" type="button" onClick={exportJson}>JSON</AnimatedButton>
+          <AnimatedButton variant="secondary" type="button" onClick={() => window.print()}>PDF / Print</AnimatedButton>
         </div>
       </div>
     </header>
@@ -314,7 +315,7 @@ function Dashboard({ insight, role, isAdmin, datasets, members, events }: Props)
       </div>
       <div className="executive-table-footer">
         <span role="status">{rows.length} available category rows · selecting a segment filters the dashboard</span>
-        {segment && <button className="button button-light" type="button" onClick={() => setSegment("")}>Clear segment filter</button>}
+        {segment && <AnimatedButton variant="secondary" type="button" onClick={() => setSegment("")}>Clear segment filter</AnimatedButton>}
       </div>
     </section>
   </section>;

@@ -82,6 +82,55 @@ try {
   });
   await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await send("Page.navigate", { url: base });
+  await until('Boolean(document.querySelector(".auth-form .consent-checkbox"))');
+  for (const width of [1440, 820, 390, 320]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 844 : 1000, deviceScaleFactor: 1, mobile: false });
+    const consentLayout = await evaluate(`(() => {
+      const label = document.querySelector(".auth-form .consent-checkbox");
+      const checkbox = label.querySelector("input").getBoundingClientRect();
+      const copy = label.querySelector("span").getBoundingClientRect();
+      return {
+        display: getComputedStyle(label).display,
+        checkboxX: checkbox.x,
+        copyX: copy.x,
+        checkboxY: checkbox.y,
+        copyY: copy.y,
+        overflowX: document.documentElement.scrollWidth > innerWidth,
+        showcase: getComputedStyle(document.querySelector(".auth-showcase")).display,
+      };
+    })()`);
+    assert.equal(consentLayout.display, "flex");
+    assert.ok(consentLayout.copyX > consentLayout.checkboxX, `Consent copy sits beside its checkbox at ${width}px`);
+    assert.ok(Math.abs(consentLayout.copyY - consentLayout.checkboxY) < 8, `Consent copy aligns with its checkbox at ${width}px`);
+    assert.equal(consentLayout.overflowX, false, `Sign-in has no horizontal overflow at ${width}px`);
+    assert.equal(consentLayout.showcase, width > 980 ? "flex" : "none", `Product preview adapts at ${width}px`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await delay(100);
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".visual-window")).transform'), "none");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  const initialAuthTheme = await evaluate("document.documentElement.dataset.theme");
+  if (initialAuthTheme !== "dark") {
+    await evaluate('document.querySelector(".theme-toggle").click()');
+    await until('document.documentElement.dataset.theme === "dark"');
+  }
+  const darkPlaceholderContrast = await evaluate(`(() => {
+    const input = document.querySelector(".auth-form .auth-field input");
+    const color = getComputedStyle(input, "::placeholder").color.match(/[\\d.]+/g).slice(0, 3).map(Number);
+    const background = getComputedStyle(input).backgroundColor.match(/[\\d.]+/g).slice(0, 3).map(Number);
+    const luminance = ([r, g, b]) => [r, g, b].map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+    const foregroundLuminance = luminance(color);
+    const backgroundLuminance = luminance(background);
+    return (Math.max(foregroundLuminance, backgroundLuminance) + .05) / (Math.min(foregroundLuminance, backgroundLuminance) + .05);
+  })()`);
+  assert.ok(darkPlaceholderContrast >= 4.5, `Dark-theme placeholder contrast ${darkPlaceholderContrast.toFixed(2)}:1`);
+  if (initialAuthTheme !== "dark") {
+    await evaluate('document.querySelector(".theme-toggle").click()');
+    await until(`document.documentElement.dataset.theme === ${JSON.stringify(initialAuthTheme)}`);
+  }
+  console.log("PASS sign-in consent alignment, responsive layouts, and reduced-motion behavior");
   const admin = await request("/api/auth/register", { name: "Browser Reviewer", email: "reviewer@browser.test", password: "BrowserTest123!", workspace_name: "Browser test workspace" });
   await session(admin.cookie);
   if (await evaluate('document.documentElement.dataset.theme === "dark"')) await evaluate('document.querySelector(".theme-toggle").click()');
@@ -96,6 +145,10 @@ try {
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", modifiers: 2 });
   await until('document.activeElement?.getAttribute("aria-label") === "Filter workspace views"');
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", modifiers: 2 });
+  await send("Input.insertText", { text: "audit" });
+  await until('Boolean(document.querySelector(".search-field button"))');
+  await evaluate('document.querySelector(".search-field button").click()');
+  await until('document.activeElement?.getAttribute("aria-label") === "Filter workspace views" && document.activeElement.value === ""');
   await send("Input.insertText", { text: "audit" });
   await until('document.querySelector(".palette-results button")?.textContent === "Audit trail"');
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });

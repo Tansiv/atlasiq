@@ -66,3 +66,23 @@ Changed: `frontend/src/main.tsx`, `frontend/src/styles.css`, `package.json`, `RE
 - Optional actual-browser check after build: set `CHROME_PATH` to a Chromium executable and run `node frontend/tests/workspace.browser.mjs`. It starts an isolated in-memory API on 3682 and a headless browser debugger on 9382, creates test-only role accounts/data, and checks navigation, 1440/820/390/320px overflow, report expansion, dialog keyboard behavior, dark mode, and reduced motion. Screenshots and the temporary browser profile remain in the printed OS temp directory; no production service is used.
 
 There is no configured lint command. TypeScript and syntax checks do not substitute for a full accessibility audit, performance trace, or human visual review. See `PROGRESS.md` for actual execution results and remaining validation gaps.
+
+## Interface inventory and interaction update
+
+| Entry point | Layout and navigation | Visualizations and actions |
+| --- | --- | --- |
+| Sign-in, registration and invitations | Task-led sign-in with a layered product preview; stacks into a single-column form as the viewport narrows | Submit, password visibility, theme and consent; preview depth is removed for reduced motion |
+| Privacy, terms, cookie policy and legal notice | Shared article header, document and footer | Return to AtlasIQ and policy links |
+| Overview | Role-specific dashboard, KPI grid and tools rail | Executive trends, comparisons, distribution, scatter and role summaries |
+| Catalog and trash | Filterable inventory, upload review, inspection and analysis | Import, combine, clean, restore, delete and custom chart builder |
+| SQL | Editor and result pane | Run, export and numeric result sparkline |
+| Reports and assistant | Expandable briefs, conversation and knowledge library | Generate, download, ask and manage documents |
+| Team, audit and profile | Member and assignment forms, event table and account settings | Invite, change access, inspect events and save preferences |
+
+React and TypeScript render the shell from the server-provided portal contract. Vite splits the Recharts workbenches into lazy chunks. Primary and secondary navigation share the measured route indicator. The action button uses existing theme classes and Lucide icons, preserves native submit behavior and exposes pending state to assistive technology. Chart series use Recharts' system motion preference. Page entrances and card depth use transform and opacity, with reduced-motion overrides.
+
+## Presentation architecture and cleanup
+
+The route inventory above covers the application surfaces. The root npm manifest and CI own checks, Vite and TypeScript own frontend compilation, and the HTML entry provides the inline favicon. Main imports the workspace styles, tracks role routes and lazy-loads analytics views. The analytics views load their own CSS and Recharts. Backend modules, tests, Docker and Nginx files, Supabase migrations, and environment files remain in their existing locations.
+
+Dataset, report, member, and command-palette search now share one controlled input component. Each caller owns its filter state. Workspace presentation tokens and responsive overrides live in workspacePresentation.css. The obsolete fix_profile.ps1 repair script had only a historical documentation reference and was removed.

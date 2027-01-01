@@ -74,7 +74,7 @@ npm test
 npm start
 ```
 
-Open `http://127.0.0.1:3000`. For frontend hot reload, run `npm run api:dev` and `npm run dev` in separate terminals, then open `http://127.0.0.1:5173`. The Vite frontend always uses port `5173` and exits with an error if that port is occupied; it will not silently move to `5174`. The Node API uses `PORT` (default `3000`), and Vite proxies `/api` and `/health` to that same API port. In production, the Node server serves both the built frontend and API on port `3000`.
+The official local application URL is `http://127.0.0.1:3000`; `npm start` serves both the built frontend and API on that port. Frontend hot reload is an optional development mode: run `npm run api:dev` and `npm run dev` in separate terminals, then open the Vite-only URL `http://127.0.0.1:5173`. Vite always uses port `5173` and exits with an error if that port is occupied; it will not silently move to `5174`. The Node API uses `PORT` (default `3000`), and Vite proxies `/api` and `/health` to that same API port.
 
 The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. The check command validates Node syntax and performs the strict frontend TypeScript check.
 

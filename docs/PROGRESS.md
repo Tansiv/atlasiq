@@ -2,6 +2,7 @@
 
 ## Done
 
+- Documented `http://127.0.0.1:3000` as the official local application URL; clarified that Vite's `5173` is optional hot-reload mode.
 - Workspace pages use a viewport-locked shell with a fixed backdrop and independent content-pane scrolling; the header and sidebar stay in place on long views.
 - Added workspace navigation and feedback motion, including a keyboard command palette, collapsible sidebar, inspection drawer, animated catalog sorting, chart feedback, and stacked notifications. Assistant replies reveal after the existing API response arrives.
 
@@ -82,3 +83,12 @@
 - Optional Chromium browser regression coverage is available in `frontend/tests/workspace.browser.mjs`; it requires `CHROME_PATH` and may need execution outside the Windows sandbox because Chromium GPU subprocess startup is denied there. Physical-device touch/screen-reader testing and production performance traces remain outstanding. Local feedback is immediate, but network completion under 400ms is not guaranteed.
 - Role-view summaries expose only six leading categories and do not contain target values or forecast intervals. The executive variance table therefore reports actuals only, while target variances and forecasting are unavailable; admin quality thresholds are view-scoped and not persisted. The existing analysis workbench has Welch and chi-square tests, but no ANOVA calculation.
 - Avatar data URLs grow the JSON snapshot; the 256px client resize and 512 KB server cap keep this bounded. Large-scale or many-avatar deployments should move to dedicated object storage.
+
+## Shared interface upgrade
+
+Mapped public pages and role workspaces in docs/FRONTEND_DESIGN.md. Updated action buttons, navigation indicators, page transitions and chart presentation. The production build, TypeScript check and full npm test suite passed. The repository has no standalone lint command.
+
+Shared search controls and workspace presentation tokens are implemented. Removed the retired profile repair script. Browser coverage includes clearing and refocusing command-palette search.
+
+- Added motion to session startup, workspace loading, login, and sign-out feedback, with reduced-motion support.
+- Refined sign-in hierarchy, input readability and touch targets, corrected consent-label alignment, and layered the existing preview with restrained CSS depth in light and dark themes. Added browser regression coverage for consent alignment, responsive layouts, reduced motion, and dark placeholder contrast.
