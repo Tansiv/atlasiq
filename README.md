@@ -53,7 +53,7 @@ Browser (React + TypeScript + Vite + Recharts)
  optional Supabase REST persistence
 ```
 
-The API is implemented with Node's built-in HTTP server, not Express. Frontend source is TypeScript with strict compiler settings. Backend modules use JavaScript ES modules. The default state store is in memory; optional Supabase persistence uses a single JSON snapshot row. Sessions are held in process memory. This design is for local use and a single API process, not concurrent multi-instance production traffic or high availability.
+The API is implemented with Node's built-in HTTP server, not Express. Frontend source is TypeScript with strict compiler settings. Backend modules use JavaScript ES modules. The default state store is in memory; optional Supabase persistence uses a single JSON snapshot row with revision-checked commits so stale writes fail rather than silently overwrite newer data. Sessions are held in process memory. The snapshot and session design still requires a single API process and is not a horizontally scaled or high-availability architecture.
 
 ## Technology
 
@@ -76,7 +76,7 @@ npm start
 
 The official local application URL is `http://127.0.0.1:3000`; `npm start` serves both the built frontend and API on that port. Frontend hot reload is an optional development mode: run `npm run api:dev` and `npm run dev` in separate terminals, then open the Vite-only URL `http://127.0.0.1:5173`. Vite always uses port `5173` and exits with an error if that port is occupied; it will not silently move to `5174`. The Node API uses `PORT` (default `3000`), and Vite proxies `/api` and `/health` to that same API port.
 
-The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. The check command validates Node syntax and performs the strict frontend TypeScript check.
+The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. `npm run test:browser` runs the Chromium integration suite after a build when `CHROME_PATH` points to a Chrome/Chromium executable. The check command validates backend module syntax and performs the strict frontend TypeScript check.
 
 Workspace dataset storage defaults to 128 MiB of serialized rows, including Trash, and can be configured with `MAX_WORKSPACE_DATASET_BYTES`. Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file/request remains capped at 12 MiB, datasets at 300,000 rows and 1,000 columns, and ZIP extraction has expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
 
@@ -95,8 +95,13 @@ Copy `.env.example` to `.env` for local configuration. The API reads these value
 | `GEMINI_API_KEY` | No | Enables Gemini-assisted answers. |
 | `GEMINI_MODEL` | No | Gemini answer model; defaults to `gemini-2.5-flash`. |
 | `GEMINI_EMBEDDING_MODEL` | No | Gemini embedding model; defaults to `gemini-embedding-001`. |
+| `RESEND_API_KEY` | No | Resend server API key for password recovery email. |
+| `RESEND_FROM` | No | Verified Resend sender identity for recovery email. |
+| `PUBLIC_APP_URL` | No | Public HTTPS app origin used to build recovery links; required with both Resend settings. |
 
-To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_state_store.sql` in the project. The separate `20261225000000_workspace_security.sql` migration is a schema foundation and is not connected to the current Node authentication flow. Without Supabase settings the API starts with empty in-memory state. When Supabase is configured, `/health` reports `supabase-ready` or `supabase-unavailable` and includes a persistence status. Production startup requires persistence by default. Local development can set `PERSISTENCE_REQUIRED=false` to keep the API available in degraded memory mode during an outage.
+To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_state_store.sql` followed by `supabase/migrations/20270102000000_app_state_revision_cas.sql`. The revision migration is required by the current API; it adds compare-and-swap writes to prevent silent stale-snapshot overwrites. A concurrent write conflict returns a retryable `409` and requires the client to reload. The separate `20261225000000_workspace_security.sql` migration is a schema foundation and is not connected to the current Node authentication flow. Without Supabase settings the API starts with empty in-memory state. When Supabase is configured, `/health` reports `supabase-ready` or `supabase-unavailable` and includes a persistence status. Production startup requires persistence by default. Local development can set `PERSISTENCE_REQUIRED=false` to keep the API available in degraded memory mode during an outage.
+
+Password recovery is disabled unless `RESEND_API_KEY`, `RESEND_FROM`, and `PUBLIC_APP_URL` are all configured. Configure a verified sender and the app's public HTTPS origin in the deployment environment; never put the Resend key in frontend variables. Recovery request responses do not disclose whether an account exists. If email delivery is unavailable, the API reports an explicit error and health shows recovery as unavailable.
 
 ## Security practices
 
@@ -109,7 +114,7 @@ To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_st
 - RAG documents are workspace-scoped and can be added or deleted by Admins and Analysts. With Gemini enabled, document chunks are embedded and relevant excerpts are sent with the question; without it, keyword retrieval runs locally. Documents are capped at 100,000 characters.
 - Keep production credentials in the hosting environment or a secret manager. Do not use `VITE_` prefixes for server secrets, commit `.env`, or print secret values in logs.
 
-Before a multi-instance or regulated production deployment, replace the single snapshot store and process-local sessions with a supported concurrent persistence/session architecture, connect the database's tenant authorization model, and review provider/data-retention requirements. Configured snapshot writes complete before the API acknowledges a mutation. A failed initial load in optional persistence mode disables remote writes until restart. If a save fails after a successful load, the API returns 503 and requires a restart to reconcile with durable state. Use /health for liveness and /ready for persistence readiness. The snapshot design requires one API process.
+Before a multi-instance or regulated production deployment, replace the single snapshot store and process-local sessions with a normalized concurrent persistence/session architecture, connect the database's tenant authorization model, and review provider/data-retention requirements. Configured snapshot writes complete before the API acknowledges a mutation. A failed initial load in optional persistence mode disables remote writes until restart. If a save fails after a successful load, the API returns 503 and requires a restart to reconcile with durable state. Use `/health` for liveness and `/ready` for persistence readiness. The snapshot design requires one API process even with revision checks enabled.
 
 ## Repository map
 
@@ -136,4 +141,4 @@ deploy/                      Container and Nginx templates
 
 The workspace uses a shared sage-and-ink token system with role identity accents, responsive typography, 44px primary controls, and reduced-motion support. Admin navigation prioritizes access and audit, Analyst navigation prioritizes sources and queries, and Stakeholder navigation prioritizes published reports and questions. Other permitted tools are available under **More workspace tools**. Reports can be read by expanding the original card in place.
 
-See [Frontend design and implementation report](docs/FRONTEND_DESIGN.md) for tokens, component contracts, all ten interaction principles, modified files, and browser-check instructions. Run `npm run check` and `npm test` for strict types, production build, and regressions; this repository has no configured lint script.
+See [Frontend design and implementation report](docs/FRONTEND_DESIGN.md) for tokens, component contracts, all ten interaction principles, modified files, and browser-check instructions. Run `npm run check` and `npm test` for strict types, production build, and regressions; this repository has no configured standalone lint script.

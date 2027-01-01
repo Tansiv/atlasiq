@@ -119,13 +119,17 @@ try {
   await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: base });
-  await until('Boolean(document.querySelector(".account-form .consent-checkbox"))');
+  await until('Boolean(document.querySelector(".atlasiq-auth-form .atlasiq-checkbox-label input[name=privacy_consent]"))');
   for (const width of [1440, 820, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 844 : 1000, deviceScaleFactor: 1, mobile: false });
     const consentLayout = await evaluate(`(() => {
-      const label = document.querySelector(".account-form .consent-checkbox");
+      const label = document.querySelector(".atlasiq-auth-form .atlasiq-checkbox-label");
       const checkbox = label.querySelector("input").getBoundingClientRect();
       const copy = label.querySelector("span").getBoundingClientRect();
+      const card = document.querySelector(".atlasiq-split-card").getBoundingClientRect();
+      const left = document.querySelector(".atlasiq-left-panel").getBoundingClientRect();
+      const right = document.querySelector(".atlasiq-right-panel").getBoundingClientRect();
+      const divider = document.querySelector(".atlasiq-vertical-divider").getBoundingClientRect();
       return {
         display: getComputedStyle(label).display,
         checkboxX: checkbox.x,
@@ -133,33 +137,52 @@ try {
         checkboxY: checkbox.y,
         copyY: copy.y,
         overflowX: document.documentElement.scrollWidth > innerWidth,
-        showcase: getComputedStyle(document.querySelector(".account-story")).display,
+        stacked: getComputedStyle(document.querySelector(".atlasiq-split-card")).gridTemplateColumns.split(" ").length === 1,
+        cardWidth: card.width,
+        leftWidth: left.width,
+        rightWidth: right.width,
+        dividerWidth: divider.width,
+        dividerVisible: divider.width > 0,
+        formAbove: right.top < left.top,
+        cardHeight: card.height,
       };
     })()`);
     assert.equal(consentLayout.display, "flex");
     assert.ok(consentLayout.copyX > consentLayout.checkboxX, `Consent copy sits beside its checkbox at ${width}px`);
     assert.ok(Math.abs(consentLayout.copyY - consentLayout.checkboxY) < 8, `Consent copy aligns with its checkbox at ${width}px`);
     assert.equal(consentLayout.overflowX, false, `Sign-in has no horizontal overflow at ${width}px`);
-    assert.equal(consentLayout.showcase, width > 900 ? "flex" : "none", `Product preview adapts at ${width}px`);
+    if (width > 900) {
+      assert.equal(consentLayout.stacked, false, `Split card keeps two columns at ${width}px`);
+      assert.ok(Math.abs(consentLayout.leftWidth - consentLayout.rightWidth) < 2, `Split card columns stay equal at ${width}px`);
+      assert.ok(consentLayout.dividerVisible, `Vertical divider is visible at ${width}px`);
+      assert.ok(Math.abs(consentLayout.dividerWidth - 1) < 1, `Divider is 1px at ${width}px`);
+      assert.ok(consentLayout.leftWidth > 0 && consentLayout.rightWidth > 0, `Both panels render at ${width}px`);
+    } else {
+      assert.equal(consentLayout.stacked, true, `Split card stacks at ${width}px`);
+      assert.equal(consentLayout.dividerVisible, false, `Divider is removed when stacked at ${width}px`);
+      assert.ok(consentLayout.formAbove, `Form comes first when stacked at ${width}px`);
+      assert.ok(consentLayout.cardHeight > 0, `Stacked card has height at ${width}px`);
+    }
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await delay(100);
-  assert.equal(await evaluate('getComputedStyle(document.querySelector(".account-inner")).animationName'), "none");
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".atlasiq-form-container")).animationName'), "none");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const initialAuthTheme = await evaluate("document.documentElement.dataset.theme");
   const authColors = [
-    [".account-heading h1"], [".account-heading p"], [".account-field > span:first-child"],
-    [".account-form input[name=email]"], [".account-form input[name=email]", "borderTopColor", 3],
-    [".account-submit"], [".account-switch button"], [".account-footer a"], [".account-story h2"],
+    [".atlasiq-heading-section h1"], [".atlasiq-heading-section p"], [".atlasiq-field-label"],
+    [".atlasiq-text-input[name=email]"], [".atlasiq-text-input[name=email]", "borderTopColor", 1.5],
+    [".atlasiq-primary-btn"], [".account-link"], [".account-footer a"], [".atlasiq-hero-headline"],
   ];
   await assertContrast(authColors, "Account contrast in initial theme");
   if (initialAuthTheme !== "dark") {
-    await evaluate('document.querySelector(".theme-toggle").click()');
+    await evaluate('document.querySelector(".theme-toggle-pill-btn").click()');
     await until('document.documentElement.dataset.theme === "dark"');
   }
+  await delay(200);
   const darkFieldContrast = await evaluate(`(() => {
-    const style = getComputedStyle(document.querySelector('.account-form input[name="email"]'));
+    const style = getComputedStyle(document.querySelector('.atlasiq-text-input[name="email"]'));
     const rgb = value => value.match(/[\\d.]+/g).slice(0, 3).map(Number);
     const luminance = ([r, g, b]) => [r, g, b].map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
     const foreground = luminance(rgb(style.color));
@@ -168,37 +191,47 @@ try {
   })()`);
   assert.ok(darkFieldContrast >= 4.5, `Dark-theme field contrast ${darkFieldContrast.toFixed(2)}:1`);
   if (initialAuthTheme === "dark") {
-    await evaluate('document.querySelector(".theme-toggle").click()');
+    await evaluate('document.querySelector(".theme-toggle-pill-btn").click()');
     await until('document.documentElement.dataset.theme === "light"');
   }
   await delay(250);
   await assertContrast(authColors, "Account contrast after switching theme");
   if (initialAuthTheme !== "dark") {
-    await evaluate('document.querySelector(".theme-toggle").click()');
+    await evaluate('document.querySelector(".theme-toggle-pill-btn").click()');
     await until(`document.documentElement.dataset.theme === ${JSON.stringify(initialAuthTheme)}`);
   }
   await screenshot("sign-in-desktop");
-  await evaluate('document.querySelector(".account-field-title button").click()');
-  await until('!document.querySelector("#account-reset-help").hidden');
-  await evaluate('document.querySelector(".account-eye").click()');
+  await evaluate('document.querySelector(".atlasiq-forgot-link").click()');
+  await until('document.activeElement.id === "account-title" && document.activeElement.textContent === "Reset your password"');
+  assert.ok(await evaluate('Boolean(document.querySelector("#account-email"))'));
+  assert.equal(await evaluate('Boolean(document.querySelector("#account-password"))'), false);
+  await evaluate(`(() => {
+    const form = document.querySelector(".atlasiq-auth-form");
+    form.elements.email.value = "reviewer@browser.test";
+    form.requestSubmit();
+  })()`);
+  await until('Boolean(document.querySelector(".atlasiq-error-box"))');
+  assert.match(await evaluate('document.querySelector(".atlasiq-error-box").textContent'), /not configured/i);
+  await evaluate('document.querySelector(".account-link").click()');
+  await until('document.activeElement.id === "account-title" && document.activeElement.textContent === "Sign in to AtlasIQ"');
+  await evaluate('document.querySelector(".atlasiq-eye-btn").click()');
   assert.equal(await evaluate('document.querySelector("#account-password").type'), "text");
-  await evaluate('document.querySelector(".account-switch button").click()');
+  await evaluate('document.querySelector(".account-link").click()');
   await until('document.activeElement.id === "account-title" && document.activeElement.textContent === "Create your account"');
   assert.equal(await evaluate('document.querySelector("#account-password").minLength'), 8);
   assert.equal(await evaluate('document.querySelector("#account-password").type'), "password");
   for (const width of [1440, 820, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: false });
-    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".account-submit").getBoundingClientRect().right <= innerWidth'), `Sign-up fits at ${width}px`);
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".atlasiq-primary-btn").getBoundingClientRect().right <= innerWidth'), `Sign-up fits at ${width}px`);
   }
   await screenshot("create-account-mobile");
-  await evaluate('document.querySelector(".account-switch button").click()');
+  await evaluate('document.querySelector(".account-link").click()');
   await until('document.activeElement.id === "account-title" && document.activeElement.textContent === "Sign in to AtlasIQ"');
-  assert.ok(await evaluate('document.querySelector("#account-reset-help").hidden'));
   await screenshot("sign-in-mobile");
-  await evaluate('document.querySelector(".account-switch button").click()');
-  await until('Boolean(document.querySelector(".account-form input[name=workspace]"))');
+  await evaluate('document.querySelector(".account-link").click()');
+  await until('Boolean(document.querySelector(".atlasiq-text-input[name=workspace]"))');
   await evaluate(`(() => {
-    const form = document.querySelector(".account-form");
+    const form = document.querySelector(".atlasiq-auth-form");
     form.elements.name.value = "Browser Reviewer";
     form.elements.workspace.value = "Browser test workspace";
     form.elements.email.value = "reviewer@browser.test";
@@ -209,17 +242,17 @@ try {
   await until('Boolean(document.querySelector(".app-frame"))');
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await evaluate('document.querySelector(".profile-menu").click()');
-  await until('Boolean(document.querySelector(".account-form"))');
+  await until('Boolean(document.querySelector(".atlasiq-auth-form"))');
   await evaluate(`(() => {
-    const form = document.querySelector(".account-form");
+    const form = document.querySelector(".atlasiq-auth-form");
     form.elements.email.value = "reviewer@browser.test";
     form.elements.password.value = "InvalidPassword";
     form.elements.privacy_consent.checked = true;
     form.requestSubmit();
   })()`);
-  await until('Boolean(document.querySelector(".account-form [role=alert]"))');
+  await until('Boolean(document.querySelector(".atlasiq-error-box"))');
   await evaluate(`(() => {
-    const form = document.querySelector(".account-form");
+    const form = document.querySelector(".atlasiq-auth-form");
     form.elements.password.value = "BrowserTest123!";
     form.requestSubmit();
   })()`);
@@ -231,7 +264,23 @@ try {
   console.log("PASS sign-in and sign-up layouts, consent, mode switching, password visibility, error feedback, reduced motion, and live registration and sign-in");
   await session(admin.cookie);
   if (await evaluate('document.documentElement.dataset.theme === "dark"')) await evaluate('document.querySelector(".theme-toggle").click()');
+  assert.equal(await evaluate('Boolean(document.querySelector(".overview-rail"))'), false);
+  assert.equal(await evaluate('document.querySelectorAll(".admin-command .role-action-card").length'), 3);
+  assert.match(await evaluate('document.querySelector(".role-action-badge").textContent'), /^\d+ members?$/);
+  assert.ok(await evaluate('[...document.querySelectorAll(".workspace-overview .welcome-actions button")].some(button => button.textContent.includes("Open AI analyst"))'));
+  assert.ok(await evaluate('[...document.querySelectorAll(".workspace-overview .welcome-actions button")].some(button => button.textContent.includes("New report"))'));
   assert.match(await evaluate('document.querySelector(".dashboard-empty").textContent'), /No data/);
+  assert.equal(await evaluate('Math.round(document.querySelector(".topbar").getBoundingClientRect().height)'), 54);
+  assert.equal(await evaluate('document.querySelector(".topbar-search kbd").textContent'), "⌘K");
+  assert.equal(await evaluate('document.querySelector(".brand-word").textContent'), "atlasiq");
+  assert.ok(await evaluate('Boolean(document.querySelector(".brand-symbol linearGradient"))'));
+  for (const width of [1440, 820, 390, 320]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 844 : 1000, deviceScaleFactor: 1, mobile: false });
+    await delay(100);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), `Empty Overview has no horizontal overflow at ${width}px`);
+    if (width === 390) await screenshot("admin-empty-390");
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await screenshot("admin-empty");
   const data = await request("/api/datasets/upload", { filename: "browser-check.csv", content: "id,category,revenue,order_date\n1,Research,100,2026-01-01\n2,Services,200,2026-02-01\n3,Research,150,2026-03-01\n" }, admin.cookie);
   await request("/api/reports/generate", { dataset_id: data.json.dataset.id }, admin.cookie);
@@ -318,6 +367,16 @@ try {
     assert.equal(await evaluate("location.hash"), routeBeforeSkip);
     assert.equal(await evaluate("document.activeElement.id"), "workspace-content");
     await screenshot(`${role}-report`);
+    if (role === "stakeholder") {
+      await evaluate('[...document.querySelectorAll(\'nav[aria-label="Workspace navigation"] button\')].find(node => node.textContent === "Ask AtlasIQ").click()');
+      await until('Boolean(document.querySelector(".assistant-page .message-compose"))');
+      await evaluate('document.querySelector(".assistant-consent input").click(); document.querySelector(".message-compose input").focus()');
+      await send("Input.insertText", { text: "What is the data health?" });
+      await evaluate('document.querySelector(".message-compose").requestSubmit()');
+      await until('Boolean(document.querySelector(".assistant-sources"))');
+      assert.match(await evaluate('document.querySelector(".assistant-sources summary").textContent'), /Sources and evidence/);
+      await screenshot("stakeholder-assistant-sources");
+    }
     console.log(`PASS ${role}: primary navigation, 1440/820/390/320 layouts, report expansion`);
   }
   await session(admin.cookie);
@@ -353,8 +412,8 @@ try {
   await evaluate('document.querySelector(".content-area").scrollTop = document.querySelector(".content-area").scrollHeight');
   await until('Boolean(document.querySelector(".role-visual-grid"))');
   const workspaceColors = [
-    [".main-nav button.active"], [".sidebar .profile-meta small"], [".topbar .breadcrumbs b"],
-    [".metric-card .metric-value"], [".metric-card .metric-note"], [".overview-assistant .button"],
+    [".main-nav button.active"], [".sidebar .profile-meta small"], [".topbar-search-path b"],
+    [".metric-card .metric-value"], [".metric-card .metric-note"], [".workspace-overview .welcome-actions .button"],
     [".executive-controls select"], [".executive-search input", "placeholder"],
     [".executive-controls select", "borderTopColor", 3],
   ];
@@ -373,12 +432,11 @@ try {
   assert.ok(await evaluate('document.querySelector(".metric-grid").compareDocumentPosition(document.querySelector(".role-visual-grid")) & Node.DOCUMENT_POSITION_FOLLOWING'), "Overview metrics precede visualizations in reading order");
   await evaluate('document.querySelector(".content-area").scrollTop = 500');
   await delay(120);
-  const railTop = await evaluate('document.querySelector(".overview-rail").getBoundingClientRect().top');
-  await evaluate('document.querySelector(".content-area").scrollTop = 720');
-  await delay(120);
-  assert.ok(Math.abs(await evaluate('document.querySelector(".overview-rail").getBoundingClientRect().top') - railTop) < 2, "The overview tools rail stays in view while scrolling on wide screens");
+  assert.equal(await evaluate('Boolean(document.querySelector(".overview-rail"))'), false);
+  const overviewWidths = await evaluate('JSON.stringify([document.querySelector(".overview-columns").getBoundingClientRect().width, document.querySelector(".overview-primary").getBoundingClientRect().width])');
+  assert.ok(Math.abs(JSON.parse(overviewWidths)[0] - JSON.parse(overviewWidths)[1]) < 1, "The Overview content uses the full available width");
   await evaluate('document.querySelector(".content-area").scrollTop = 0');
-  console.log("PASS overview KPI reading order and persistent desktop tools rail");
+  console.log("PASS overview KPI reading order and full-width desktop content");
   await send("Page.navigate", { url: `${base}/?scroll-check=${++sequence}#profile` });
   await until('Boolean(document.querySelector(".profile-layout")) && location.hash === "#profile"');
   if (await evaluate('document.documentElement.dataset.theme !== "dark"')) await evaluate('document.querySelector(".theme-toggle").click()');

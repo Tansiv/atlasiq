@@ -33,8 +33,17 @@ export const CONFIG = {
   GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "",
   GEMINI_MODEL: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
   GEMINI_EMBEDDING_MODEL: process.env.GEMINI_EMBEDDING_MODEL ?? "gemini-embedding-001",
+  RESEND_API_KEY: process.env.RESEND_API_KEY ?? "",
+  RESEND_FROM: process.env.RESEND_FROM ?? "",
+  RESEND_API_URL: process.env.RESEND_API_URL ?? "https://api.resend.com/emails",
+  PUBLIC_APP_URL: process.env.PUBLIC_APP_URL ?? "",
   AI_TIMEOUT_MS: 20_000,
 };
+const recoveryConfig = [CONFIG.RESEND_API_KEY, CONFIG.RESEND_FROM, CONFIG.PUBLIC_APP_URL];
+if (recoveryConfig.some(Boolean) && !recoveryConfig.every(Boolean)) {
+  throw new Error("RESEND_API_KEY, RESEND_FROM, and PUBLIC_APP_URL must be configured together.");
+}
+CONFIG.PASSWORD_RECOVERY_ENABLED = recoveryConfig.every(Boolean);
 
 if (!Number.isSafeInteger(CONFIG.MAX_WORKSPACE_DATASET_BYTES) || CONFIG.MAX_WORKSPACE_DATASET_BYTES < 1) {
   throw new Error("MAX_WORKSPACE_DATASET_BYTES must be a positive integer.");
@@ -50,6 +59,25 @@ if (!Number.isInteger(CONFIG.PORT) || CONFIG.PORT < 1 || CONFIG.PORT > 65535) {
 }
 if (CONFIG.SUPABASE_URL && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(CONFIG.SUPABASE_URL)) {
   throw new Error("SUPABASE_URL must be the HTTPS project URL from Supabase API settings.");
+}
+if (CONFIG.PASSWORD_RECOVERY_ENABLED) {
+  let publicUrl;
+  let mailUrl;
+  try {
+    publicUrl = new URL(CONFIG.PUBLIC_APP_URL);
+    mailUrl = new URL(CONFIG.RESEND_API_URL);
+  } catch {
+    throw new Error("PUBLIC_APP_URL and RESEND_API_URL must be valid URLs.");
+  }
+  const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
+  const localTestEndpoint = process.env.NODE_ENV === "test" && loopbackHosts.has(mailUrl.hostname);
+  if (publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash
+    || (process.env.NODE_ENV === "production" ? publicUrl.protocol !== "https:" : !["http:", "https:"].includes(publicUrl.protocol))) {
+    throw new Error("PUBLIC_APP_URL must be a valid application origin without credentials, query, or fragment.");
+  }
+  if (mailUrl.href !== "https://api.resend.com/emails" && !localTestEndpoint) {
+    throw new Error("RESEND_API_URL must use the official Resend endpoint.");
+  }
 }
 if (process.env.NODE_ENV === "production" && ((process.env.SESSION_SECRET ?? "").length < 32 || process.env.SESSION_SECRET === "replace-with-strong-random-secret")) {
   throw new Error("SESSION_SECRET must contain at least 32 characters in production.");

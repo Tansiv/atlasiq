@@ -6,18 +6,34 @@ import { fileURLToPath } from "node:url";
 const mode = process.argv[2];
 if (mode) {
   const fetchLocal = globalThis.fetch;
+  let revision = 1;
+  let payload = {};
+  let conflictCreated = false;
   globalThis.fetch = async (url, options) => {
     if (!String(url).startsWith(process.env.SUPABASE_URL)) return fetchLocal(url, options);
     if (!options.method) {
       if (mode === "degraded") throw new Error("Simulated load failure");
-      return Response.json([{ payload: {} }]);
+      return Response.json([{ payload, revision }]);
     }
     process.send("save");
-    return new Response(null, { status: mode === "failed-save" ? 503 : 204 });
+    if (mode === "failed-save") return new Response(null, { status: 503 });
+    const body = JSON.parse(options.body);
+    if (mode === "conflict-save" && !conflictCreated) {
+      conflictCreated = true;
+      revision++;
+      payload = {
+        users: [{ id: "external-user", email: "external@fixture.test", name: "External", role: "admin", workspace_id: "org_external", password_hash: "invalid" }],
+        workspaces: [{ id: "org_external", name: "External workspace" }],
+      };
+      return Response.json({ conflict: true });
+    }
+    if (body.expected_revision !== revision) return Response.json({ conflict: true });
+    revision++;
+    return Response.json({ revision });
   };
   await import("../server.mjs");
 } else {
-  for (const [index, scenario] of ["degraded", "failed-save", "saved"].entries()) {
+  for (const [index, scenario] of ["degraded", "failed-save", "saved", "conflict-save"].entries()) {
     const port = 20_000 + (process.pid % 10_000) * 3 + index;
     const base = `http://127.0.0.1:${port}`;
     const child = fork(fileURLToPath(import.meta.url), [scenario], {
@@ -41,10 +57,19 @@ if (mode) {
         headers: { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ" },
         body: JSON.stringify({ email: "owner@fixture.test", name: "Fixture Owner", workspace_name: "Fixture", password: "FixturePassword123!" }),
       });
-      assert.equal(response.status, scenario === "failed-save" ? 503 : 201);
-      assert.equal(Boolean(response.headers.get("set-cookie")), scenario !== "failed-save");
-      assert.equal((await fetch(base + "/ready")).status, scenario === "saved" ? 200 : 503);
+      assert.equal(response.status, scenario === "failed-save" ? 503 : scenario === "conflict-save" ? 409 : 201);
+      assert.equal(Boolean(response.headers.get("set-cookie")), !["failed-save", "conflict-save"].includes(scenario));
+      assert.equal((await fetch(base + "/ready")).status, scenario === "saved" || scenario === "conflict-save" ? 200 : 503);
       assert.equal(writes, scenario === "degraded" ? 0 : 1);
+      if (scenario === "conflict-save") {
+        const duplicate = await fetch(base + "/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ" },
+          body: JSON.stringify({ email: "external@fixture.test", name: "External", workspace_name: "Another", password: "FixturePassword123!" }),
+        });
+        assert.equal(duplicate.status, 409, "A stale instance reloads the committed snapshot after a write conflict.");
+        continue;
+      }
       if (scenario === "saved") {
         const headers = { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ",
           Cookie: response.headers.get("set-cookie").split(";")[0] };

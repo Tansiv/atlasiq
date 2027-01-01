@@ -20,3 +20,7 @@ jobs:
         run: npm run check
       - name: Build and run E2E security tests
         run: npm test
+      - name: Run Chromium browser regressions
+        run: npm run test:browser
+        env:
+          CHROME_PATH: /usr/bin/google-chrome

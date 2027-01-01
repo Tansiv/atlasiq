@@ -10,6 +10,7 @@ import { combineDatasets, parseCsv, profileRows } from "./lib/analytics.mjs";
 import { normalizeAvatarUrl } from "./lib/avatar.mjs";
 import { detectRelationships, parseUpload, readMultipartUpload } from "./lib/ingestion.mjs";
 import { buildExecutiveReportMarkdown, generateRoleInsights } from "./lib/insights.mjs";
+import { sendPasswordRecoveryEmail } from "./lib/emailDelivery.mjs";
 import {
   checkCsrf,
   checkRateLimit,
@@ -23,7 +24,7 @@ import {
   verifySignedToken,
 } from "./lib/security.mjs";
 import { executeSafeSql } from "./lib/sqlEngine.mjs";
-import { loadState, saveState } from "./lib/supabaseStore.mjs";
+import { loadState, loadStateRevision, saveState } from "./lib/supabaseStore.mjs";
 import { chunkText, indexDocument, makeKnowledgeDocument, retrieveKnowledge } from "./lib/rag.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -61,7 +62,12 @@ const users = new Map();
 const sessions = new Map();
 setInterval(() => {
   const now = Date.now();
-  for (const [id, session] of sessions) if (session.expires_at <= now) sessions.delete(id);
+  for (const [id, session] of sessions) {
+    if (session.expires_at <= now) {
+      sessions.delete(id);
+      stateDirty = true;
+    }
+  }
 }, 60_000).unref();
 const datasets = new Map();
 const trash = new Map();
@@ -73,6 +79,7 @@ const pendingInvites = new Map();
 const knowledgeDocuments = new Map();
 const assignments = new Map();
 const savedAnalyses = new Map();
+const passwordResetTokens = new Map();
 const ALL_CAPABILITIES = new Set(Object.values(ROLE_CAPABILITIES).flatMap((capabilities) => [...capabilities]));
 let stateDirty = false;
 let requestQueue = Promise.resolve();
@@ -84,6 +91,7 @@ let persistenceError = null;
 function serializeState() {
   return {
     users: [...users.values()],
+    sessions: [...sessions.entries()],
     datasets: [...datasets.values()],
     trash: [...trash.values()],
     auditEvents,
@@ -93,12 +101,16 @@ function serializeState() {
     knowledgeDocuments: [...knowledgeDocuments.values()],
     assignments: [...assignments.values()],
     savedAnalyses: [...savedAnalyses.entries()],
+    passwordResetTokens: [...passwordResetTokens.entries()],
   };
 }
 
 function restoreState(state) {
-  users.clear(); datasets.clear(); trash.clear(); workspaces.clear(); pendingInvites.clear(); knowledgeDocuments.clear(); assignments.clear(); savedAnalyses.clear();
+  users.clear(); sessions.clear(); datasets.clear(); trash.clear(); workspaces.clear(); pendingInvites.clear(); knowledgeDocuments.clear(); assignments.clear(); savedAnalyses.clear(); passwordResetTokens.clear();
   for (const user of state.users ?? []) users.set(user.email, user);
+  for (const [id, session] of state.sessions ?? []) {
+    if (session.expires_at > Date.now()) sessions.set(id, session);
+  }
   for (const dataset of state.datasets ?? []) datasets.set(dataset.id, dataset);
   for (const dataset of state.trash ?? []) trash.set(dataset.id, dataset);
   for (const workspace of state.workspaces ?? []) workspaces.set(workspace.id, workspace);
@@ -106,6 +118,7 @@ function restoreState(state) {
   for (const document of state.knowledgeDocuments ?? []) knowledgeDocuments.set(document.id, document);
   for (const assignment of state.assignments ?? []) assignments.set(assignment.id, assignment);
   for (const [key, analysis] of state.savedAnalyses ?? []) savedAnalyses.set(key, analysis);
+  for (const [tokenHash, token] of state.passwordResetTokens ?? []) passwordResetTokens.set(tokenHash, token);
   auditEvents.length = 0;
   for (const event of state.auditEvents ?? []) auditEvents.push(event);
   reports.splice(0, reports.length, ...(state.reports ?? []));
@@ -113,8 +126,21 @@ function restoreState(state) {
 
 async function persistState() {
   const snapshot = structuredClone(serializeState());
-  await saveState(snapshot);
+  committedRevision = await saveState(snapshot, committedRevision);
   committedState = snapshot;
+  stateDirty = false;
+}
+
+async function refreshPersistedStateIfChanged() {
+  const revision = await loadStateRevision();
+  if (revision === committedRevision) return;
+  const latest = await loadState();
+  if (latest.revision !== revision || !Number.isSafeInteger(latest.revision)) {
+    throw new Error("Supabase state revision changed while it was being loaded.");
+  }
+  restoreState(latest.payload ?? {});
+  committedRevision = latest.revision;
+  committedState = structuredClone(serializeState());
   stateDirty = false;
 }
 
@@ -427,9 +453,12 @@ function setSessionCookie(user, remember = false) {
 }
 
 let storedState = null;
+let committedRevision = 0;
 if (CONFIG.SUPABASE_URL) {
   try {
-    storedState = await loadState();
+    const loadedState = await loadState();
+    storedState = loadedState.payload;
+    committedRevision = loadedState.revision;
     persistenceStatus = "ready";
   } catch (error) {
     persistenceStatus = "unavailable";
@@ -478,6 +507,7 @@ async function handleRequest(req, res) {
         database: CONFIG.SUPABASE_URL ? `supabase-${persistenceStatus}` : "memory",
         persistence: { configured: Boolean(CONFIG.SUPABASE_URL), status: persistenceStatus, error: persistenceError },
         ai_provider: CONFIG.GEMINI_API_KEY ? "gemini" : "evidence-only",
+        password_recovery: CONFIG.PASSWORD_RECOVERY_ENABLED ? "configured" : "unavailable",
       });
       return;
     }
@@ -584,6 +614,96 @@ async function handleRequest(req, res) {
       pendingInvites.delete(token);
       addAudit(newUser, "workspace.invitation_accepted", "user", newUser.email);
       sendJson(res, 201, { user: publicUser(newUser) }, { "Set-Cookie": setSessionCookie(newUser) });
+      return;
+    }
+
+    if (pathname === "/api/auth/password-reset/request" && req.method === "POST") {
+      if (!CONFIG.PASSWORD_RECOVERY_ENABLED) {
+        sendJson(res, 503, { error: { code: "PASSWORD_RECOVERY_UNAVAILABLE", message: "Password recovery email is not configured. Contact your workspace administrator." } });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        sendJson(res, 400, { error: { code: "INVALID_EMAIL", message: "Enter a valid email address." } });
+        return;
+      }
+      const ip = req.socket.remoteAddress ?? "local";
+      if (!checkRateLimit(`password_reset_ip:${ip}`, 5, 60 * 60 * 1000)
+        || !checkRateLimit(`password_reset_email:${sha256Hex(email)}`, 3, 60 * 60 * 1000)) {
+        sendJson(res, 429, { error: { code: "PASSWORD_RECOVERY_RATE_LIMIT", message: "Too many recovery requests. Try again later." } });
+        return;
+      }
+      const user = users.get(email);
+      let tokenHash = "";
+      let resetUrl = null;
+      if (user) {
+        const now = Date.now();
+        for (const [hash, token] of passwordResetTokens) {
+          if (token.expires_at <= now || token.email === email) passwordResetTokens.delete(hash);
+        }
+        const token = crypto.randomBytes(32).toString("base64url");
+        tokenHash = sha256Hex(token);
+        passwordResetTokens.set(tokenHash, { email, expires_at: now + 30 * 60 * 1000 });
+        const resetLink = new URL("/", CONFIG.PUBLIC_APP_URL);
+        resetLink.searchParams.set("reset_token", token);
+        resetUrl = resetLink.href;
+        addAudit(user, "auth.password_reset_requested", "user", user.id);
+      }
+      try {
+        await sendPasswordRecoveryEmail(email, resetUrl);
+      } catch (error) {
+        if (tokenHash) {
+          passwordResetTokens.delete(tokenHash);
+          stateDirty = true;
+        }
+        console.error(`Password recovery email delivery failed (${error instanceof Error ? error.name : "unknown error"}).`);
+        sendJson(res, 502, { error: { code: "PASSWORD_RECOVERY_DELIVERY_FAILED", message: "The recovery email could not be sent. Please try again later." } });
+        return;
+      }
+      sendJson(res, 202, { message: "If an account exists for that address, password recovery instructions have been sent." });
+      return;
+    }
+
+    if (pathname === "/api/auth/password-reset/complete" && req.method === "POST") {
+      if (!checkRateLimit(`password_reset_complete:${req.socket.remoteAddress ?? "local"}`, 10, 60 * 60 * 1000)) {
+        sendJson(res, 429, { error: { code: "PASSWORD_RECOVERY_RATE_LIMIT", message: "Too many recovery attempts. Try again later." } });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const token = String(body.token ?? "");
+      const password = String(body.new_password ?? "");
+      if (password.length < 8 || password.length > 128) {
+        sendJson(res, 400, { error: { code: "INVALID_NEW_PASSWORD", message: "New password must contain between 8 and 128 characters." } });
+        return;
+      }
+      const tokenHash = sha256Hex(token);
+      const reset = passwordResetTokens.get(tokenHash);
+      if (!/^[A-Za-z0-9_-]{40,64}$/.test(token) || !reset || reset.expires_at <= Date.now()) {
+        if (reset) {
+          passwordResetTokens.delete(tokenHash);
+          stateDirty = true;
+        }
+        sendJson(res, 400, { error: { code: "INVALID_RESET_TOKEN", message: "This recovery link is invalid or has expired. Request a new one." } });
+        return;
+      }
+      const user = users.get(reset.email);
+      if (!user) {
+        passwordResetTokens.delete(tokenHash);
+        stateDirty = true;
+        sendJson(res, 400, { error: { code: "INVALID_RESET_TOKEN", message: "This recovery link is invalid or has expired. Request a new one." } });
+        return;
+      }
+      user.password_hash = hashPassword(password);
+      passwordResetTokens.delete(tokenHash);
+      for (const [hash, other] of passwordResetTokens) {
+        if (other.email === user.email) passwordResetTokens.delete(hash);
+      }
+      for (const [sid, session] of sessions) {
+        if (session.email === user.email) sessions.delete(sid);
+      }
+      addAudit(user, "auth.password_reset_completed", "user", user.id);
+      sendJson(res, 200, { message: "Password updated. Sign in with your new password." });
       return;
     }
 
@@ -1090,13 +1210,20 @@ async function handleRequest(req, res) {
     if (pathname === "/api/reports" && req.method === "GET") {
       const user = requireCap(req, res, "report:read");
       if (!user) return;
-      sendJson(res, 200, { reports: reports.filter((report) => report.workspace_id === user.workspace_id) });
+      const visibleReports = reports.filter((report) => report.workspace_id === user.workspace_id
+        && (user.role !== "stakeholder" || (report.status ?? "published") === "published"));
+      sendJson(res, 200, { reports: visibleReports });
       return;
     }
     if (pathname === "/api/reports/generate" && req.method === "POST") {
       const user = requireCap(req, res, "report:generate");
       if (!user) return;
       const body = await readJsonBody(req);
+      const status = body.status === undefined ? "published" : String(body.status);
+      if (!["draft", "published"].includes(status)) {
+        sendJson(res, 400, { error: { code: "INVALID_REPORT_STATUS", message: "New reports must be saved as a draft or published." } });
+        return;
+      }
       const availableDatasets = workspaceDatasets(user.workspace_id);
       const datasetId = String(body.dataset_id ?? "").trim();
       const ds = datasetId ? availableDatasets.find((dataset) => dataset.id === datasetId) : availableDatasets[0];
@@ -1112,25 +1239,198 @@ async function handleRequest(req, res) {
         auditEvents: auditEvents.filter((entry) => entry.workspace_id === user.workspace_id),
       });
       const markdown = buildExecutiveReportMarkdown({ user, dataset: ds, insightBundle: bundle, title: body.title });
+      const now = new Date().toISOString();
       const report = {
         id: `rep_${crypto.randomUUID().slice(0, 8)}`,
-        version: 1,
-        status: "published",
+        version: status === "published" ? 1 : 0,
+        status,
         title: body.title ? String(body.title).slice(0, 120) : `${ROLE_META[user.role].label} Brief — ${ds.name}`,
         dataset_name: ds.name,
         dataset_id: ds.id,
         dataset_sha256: datasetFingerprint(ds.columns, ds.rows),
+        author_id: user.id,
         author_email: user.email,
         author_role: user.role,
         workspace_id: user.workspace_id,
         evidence_id: bundle.evidence_id,
         markdown,
-        published_at: new Date().toISOString(),
-        created_at: new Date().toISOString(),
+        published_at: status === "published" ? now : null,
+        created_at: now,
+        versions: [],
       };
+      if (status === "published") {
+        report.versions.push({
+          version: 1,
+          title: report.title,
+          dataset_name: report.dataset_name,
+          dataset_id: report.dataset_id,
+          dataset_sha256: report.dataset_sha256,
+          author_id: report.author_id,
+          author_email: report.author_email,
+          author_role: report.author_role,
+          evidence_id: report.evidence_id,
+          markdown: report.markdown,
+          published_at: report.published_at,
+          created_at: report.created_at,
+        });
+      }
       reports.unshift(report);
-      addAudit(user, "report.generated", "report", report.id);
+      addAudit(user, status === "draft" ? "report.draft_created" : "report.generated", "report", report.id);
       sendJson(res, 201, { report });
+      return;
+    }
+
+    const reportVersionMatch = pathname.match(/^\/api\/reports\/([a-zA-Z0-9_-]+)\/versions$/);
+    if (reportVersionMatch && req.method === "POST") {
+      const user = requireCap(req, res, "report:generate");
+      if (!user) return;
+      const report = reports.find((entry) => entry.id === reportVersionMatch[1] && entry.workspace_id === user.workspace_id);
+      if (!report || (user.role !== "admin" && report.author_id !== user.id && report.author_email !== user.email)) {
+        sendJson(res, 404, { error: { code: "REPORT_NOT_FOUND", message: "Report not found." } });
+        return;
+      }
+      if ((report.status ?? "published") === "draft") {
+        sendJson(res, 409, { error: { code: "REPORT_NOT_PUBLISHED", message: "Publish or edit the draft before creating another version." } });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const title = body.title === undefined ? report.title : String(body.title).replace(/[\u0000-\u001F\u007F]/g, "").trim();
+      if (title.length < 1 || title.length > 120) {
+        sendJson(res, 400, { error: { code: "INVALID_REPORT_TITLE", message: "Report title must contain 1 to 120 characters." } });
+        return;
+      }
+      const dataset = datasets.get(report.dataset_id);
+      if (!dataset || dataset.workspace_id !== user.workspace_id) {
+        sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "The report's source dataset is no longer available." } });
+        return;
+      }
+      const bundle = generateRoleInsights({
+        role: user.role,
+        dataset,
+        allDatasets: workspaceDatasets(user.workspace_id),
+        users: [...users.values()].filter((entry) => entry.workspace_id === user.workspace_id),
+        auditEvents: auditEvents.filter((entry) => entry.workspace_id === user.workspace_id),
+      });
+      const now = new Date().toISOString();
+      const version = (report.version ?? 1) + 1;
+      const snapshot = {
+        version,
+        title,
+        dataset_name: dataset.name,
+        dataset_id: dataset.id,
+        dataset_sha256: datasetFingerprint(dataset.columns, dataset.rows),
+        author_id: user.id,
+        author_email: user.email,
+        author_role: user.role,
+        evidence_id: bundle.evidence_id,
+        markdown: buildExecutiveReportMarkdown({ user, dataset, insightBundle: bundle, title }),
+        published_at: now,
+        created_at: now,
+      };
+      if (!Array.isArray(report.versions) || !report.versions.length) {
+        report.versions = [{
+          version: report.version ?? 1,
+          title: report.title,
+          dataset_name: report.dataset_name,
+          dataset_id: report.dataset_id,
+          dataset_sha256: report.dataset_sha256,
+          author_id: report.author_id,
+          author_email: report.author_email,
+          author_role: report.author_role,
+          evidence_id: report.evidence_id,
+          markdown: report.markdown,
+          published_at: report.published_at ?? report.created_at,
+          created_at: report.created_at,
+        }];
+      }
+      report.versions.push(snapshot);
+      Object.assign(report, snapshot, { status: "published", archived_at: null });
+      addAudit(user, "report.version_published", "report", report.id);
+      sendJson(res, 201, { report });
+      return;
+    }
+
+    const reportMatch = pathname.match(/^\/api\/reports\/([a-zA-Z0-9_-]+)$/);
+    if (reportMatch && req.method === "PATCH") {
+      const user = requireCap(req, res, "report:generate");
+      if (!user) return;
+      const report = reports.find((entry) => entry.id === reportMatch[1] && entry.workspace_id === user.workspace_id);
+      if (!report || (user.role !== "admin" && report.author_id !== user.id && report.author_email !== user.email)) {
+        sendJson(res, 404, { error: { code: "REPORT_NOT_FOUND", message: "Report not found." } });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const nextStatus = body.status === undefined ? report.status ?? "published" : String(body.status);
+      if (!["draft", "published", "archived"].includes(nextStatus)) {
+        sendJson(res, 400, { error: { code: "INVALID_REPORT_STATUS", message: "Choose draft, published, or archived." } });
+        return;
+      }
+      const currentStatus = report.status ?? "published";
+      const allowedStatuses = {
+        draft: ["draft", "published"],
+        published: ["published", "archived"],
+        archived: ["archived", "published"],
+      };
+      if (!allowedStatuses[currentStatus]?.includes(nextStatus)) {
+        sendJson(res, 409, { error: { code: "INVALID_REPORT_TRANSITION", message: "That report status transition is not allowed." } });
+        return;
+      }
+      if (report.status !== "draft" && (Object.hasOwn(body, "title") || Object.hasOwn(body, "markdown"))) {
+        sendJson(res, 409, { error: { code: "PUBLISHED_REPORT_IMMUTABLE", message: "Published report snapshots cannot be edited. Publish a new version instead." } });
+        return;
+      }
+      if (Object.hasOwn(body, "title")) {
+        const title = String(body.title).replace(/[\u0000-\u001F\u007F]/g, "").trim();
+        if (title.length < 1 || title.length > 120) {
+          sendJson(res, 400, { error: { code: "INVALID_REPORT_TITLE", message: "Report title must contain 1 to 120 characters." } });
+          return;
+        }
+        report.title = title;
+      }
+      if (Object.hasOwn(body, "markdown")) {
+        const markdown = String(body.markdown).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+        if (markdown.trim().length < 1 || markdown.length > 50_000) {
+          sendJson(res, 400, { error: { code: "INVALID_REPORT_CONTENT", message: "Report content must contain 1 to 50,000 characters." } });
+          return;
+        }
+        report.markdown = markdown;
+      }
+      if (nextStatus === "published" && report.status === "draft") {
+        const now = new Date().toISOString();
+        report.version = 1;
+        report.published_at = now;
+        report.author_id = user.id;
+        report.author_email = user.email;
+        report.author_role = user.role;
+        report.status = "published";
+        report.versions = [{
+          version: 1,
+          title: report.title,
+          dataset_name: report.dataset_name,
+          dataset_id: report.dataset_id,
+          dataset_sha256: report.dataset_sha256,
+          author_id: report.author_id,
+          author_email: report.author_email,
+          author_role: report.author_role,
+          evidence_id: report.evidence_id,
+          markdown: report.markdown,
+          published_at: now,
+          created_at: report.created_at,
+        }];
+      } else if (nextStatus === "archived") {
+        if (report.status !== "published") {
+          sendJson(res, 409, { error: { code: "INVALID_REPORT_TRANSITION", message: "Only published reports can be archived." } });
+          return;
+        }
+        report.status = "archived";
+        report.archived_at = new Date().toISOString();
+      } else if (nextStatus === "published" && report.status === "archived") {
+        report.status = "published";
+        report.archived_at = null;
+      }
+      report.updated_at = new Date().toISOString();
+      addAudit(user, nextStatus === "archived" ? "report.archived" : nextStatus === "published" ? "report.published" : "report.draft_updated", "report", report.id);
+      sendJson(res, 200, { report });
       return;
     }
 
@@ -1173,9 +1473,9 @@ async function handleRequest(req, res) {
         auditEvents: auditEvents.filter((entry) => entry.workspace_id === user.workspace_id),
       });
       const publishedReports = reports
-        .filter((report) => report.workspace_id === user.workspace_id)
+        .filter((report) => report.workspace_id === user.workspace_id && (report.status ?? "published") === "published")
         .slice(0, 3)
-        .map(({ title, dataset_name, evidence_id, markdown }) => ({ title, dataset: dataset_name, evidence_id, verified_summary: markdown.slice(0, 2500) }));
+        .map(({ id, title, dataset_name, evidence_id, markdown }) => ({ id, title, dataset: dataset_name, evidence_id, verified_summary: markdown.slice(0, 2500) }));
       const evidence = { dataset: dataset.name, evidence_id: insight.evidence_id, cards: insight.cards, charts: insight.charts, published_reports: publishedReports };
       let retrievedContext = [];
       const workspaceKnowledge = [...knowledgeDocuments.values()].filter((document) => document.workspace_id === user.workspace_id);
@@ -1195,6 +1495,11 @@ async function handleRequest(req, res) {
         }
       }
       evidence.knowledge_context = retrievedContext;
+      const sources = [
+        { type: "dataset", id: dataset.id, title: dataset.name, evidence_id: insight.evidence_id },
+        ...publishedReports.map((report) => ({ type: "report", id: report.id, title: report.title, source: report.dataset, evidence_id: report.evidence_id })),
+        ...retrievedContext.map((entry) => ({ type: "knowledge", id: entry.document_id, title: entry.title, source: entry.source, chunk_id: entry.chunk_id })),
+      ];
       let answer;
       let mode = "evidence-summary";
       if (CONFIG.GEMINI_API_KEY) {
@@ -1278,7 +1583,7 @@ async function handleRequest(req, res) {
         if (retrievedContext.length) mode = "keyword-retrieval";
       }
       addAudit(user, "assistant.question_asked", "verified_insight", insight.evidence_id);
-      sendJson(res, 200, { answer, mode, evidence_id: insight.evidence_id, dataset_name: dataset.name });
+      sendJson(res, 200, { answer, mode, evidence_id: insight.evidence_id, dataset_name: dataset.name, sources });
       return;
     }
 
@@ -1544,19 +1849,28 @@ async function handleRequest(req, res) {
 
 const server = http.createServer((req, res) => {
   if (!committedState) return void handleRequest(req, res);
-  // The snapshot has one writer. Hold responses until its commit finishes.
+  // Serialize writes in-process and use revision checks between processes.
   requestQueue = requestQueue.then(async () => {
     if (res.destroyed) return;
     pendingResponses.set(res, null);
-    const previousSessions = new Map(sessions);
     try {
+      if (CONFIG.SUPABASE_URL) await refreshPersistedStateIfChanged();
       await handleRequest(req, res);
       if (stateDirty) await persistState();
       pendingResponses.get(res)?.();
-    } catch {
+    } catch (error) {
+      if (error?.code === "STATE_REVISION_CONFLICT") {
+        try {
+          await refreshPersistedStateIfChanged();
+          persistenceError = null;
+          pendingResponses.delete(res);
+          sendJson(res, 409, { error: { code: "STATE_CHANGED", message: "Workspace state changed on another API process. Refresh and retry this action." } });
+          return;
+        } catch {
+          // A failed refresh below follows the normal unavailable-storage path.
+        }
+      }
       restoreState(structuredClone(committedState));
-      sessions.clear();
-      for (const [id, session] of previousSessions) sessions.set(id, session);
       stateDirty = false;
       durabilityLost = true;
       persistenceStatus = "unavailable";

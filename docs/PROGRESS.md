@@ -2,6 +2,20 @@
 
 ## Done
 
+- Added revision-checked Supabase snapshot writes and conflict recovery so stale API processes reload the committed state and receive a retryable conflict instead of silently overwriting newer data. Added the required additive CAS migration; it has not yet been applied to a live Supabase project.
+- Added single-use, hashed, expiring password recovery tokens, email-enumeration-resistant responses, Resend delivery configuration, and session revocation after password changes.
+- Completed report draft editing, immutable publication versions, archive/restore transitions, and published-only stakeholder/assistant context.
+- Assistant responses now return workspace-scoped dataset, published-report, and retrieved-knowledge source metadata; the UI presents expandable evidence/source citations.
+- Documented the snapshot concurrency limitation, required Supabase migration, and recovery-email configuration. Added Chromium regression coverage to CI and included the recovery email module in syntax checks.
+- Verification passed: production build and complete `npm test` suite (including 14 API E2E cases), `npm run check`, and Chromium browser regressions at desktop, tablet, and mobile widths, including source-citation rendering and tenant isolation.
+
+- Rebuilt sign-in as a centered, boxed split card on a #090E1A midnight-navy canvas with a subtle grid and cyan ambient glow: equal 50/50 columns separated by a 1px divider, 22px corners, frosted surface, and a floating data-visualization panel. The form column carries the brand, mode switch, show/hide password, forgot-password help, consent, live validation errors, and loading state. At ≤900px the card becomes a single column with the form first and the hero visual beneath, the divider is removed, and floating cards hide; mobile stays free of horizontal overflow.
+- Repaired a malformed `.atlasiq-card-br` rule and a stray declaration block in `accountAccess.css`, fixed light-theme contrast on the mode-switch link and footer links inside the dark card, and strengthened input borders. Added browser regression assertions for equal 50/50 columns, the 1px divider, mobile stacking and form-first order, consent alignment, and all breakpoints.
+
+- Repaired stale JSX wrappers in the account screen layout; TypeScript checks, production build, and the full `npm test` suite pass.
+
+- Updated the Overview to a full-width admin workspace with a live member-count access card, a working AI analyst action in the page header, and the existing dataset empty state. Replaced the monogram with the gradient ribbon mark across the sidebar and app icons, tightened the glass header, and made light mode the first-visit appearance while retaining stored preferences. Added browser regression assertions for the new Overview layout and branding.
+
 - Redesigned sign-in and the shared account creation and invitation layout. Added a single mode switch, persistent labels, and reduced-motion-aware feedback while retaining the existing authentication flow.
 
 - Unified workspace action variants and loading indicators. Added keyboard containment and focus restoration to the mobile navigation drawer, tightened route and panel spacing, and shared SVG gradients and tooltip styling across analytics views.
@@ -70,20 +84,21 @@
 ## In progress
 
 
-- P0.2 deployment and production configuration hardening.
-- P1.3 complete saved analysis and report lifecycle.
-- Dual-mode analytics follow-up: persistent saved-report storage remains outstanding.
+- Verify the additive snapshot CAS migration against the deployed Supabase project; live database access was unavailable during this implementation.
+- Replace process-local sessions and the single JSON snapshot before using multiple API instances or claiming high availability.
+- Dual-mode analytics follow-up: pinned custom charts and saved analysis/report lifecycle need durable normalized storage.
 
 ## Next
 
-- Implement P0.2 deployment and production configuration hardening.
-- Implement P1 durable storage and report lifecycle.
+- Verify Supabase-backed startup, readiness, and revision-conflict recovery after applying the CAS migration.
+- Plan a normalized persistent store and shared session architecture before horizontal scaling.
 
 ## Known issues
 
 - The configured Supabase endpoint was unreachable in the audit environment. Local `PERSISTENCE_REQUIRED=false` mode now starts with `/health` reporting degraded persistence.
-- The current system uses process-local sessions and a single JSON snapshot for optional persistence.
-- Pinned custom charts are session-local snapshots; reopening the analysis view clears them. Saved-report persistence is not yet implemented.
+- The current system uses process-local sessions and a single JSON snapshot for optional persistence; CAS prevents silent stale writes but does not make the architecture multi-instance safe.
+- Pinned custom charts are session-local snapshots; reopening the analysis view clears them. Persisted normalized saved-report storage is not implemented.
+- Password recovery remains unavailable until deployment configures `RESEND_API_KEY`, `RESEND_FROM`, and `PUBLIC_APP_URL`.
 - Optional Chromium browser regression coverage is available in `frontend/tests/workspace.browser.mjs`; it requires `CHROME_PATH` and may need execution outside the Windows sandbox because Chromium GPU subprocess startup is denied there. Physical-device touch/screen-reader testing and production performance traces remain outstanding. Local feedback is immediate, but network completion under 400ms is not guaranteed.
 - Role-view summaries expose only six leading categories and do not contain target values or forecast intervals. The executive variance table therefore reports actuals only, while target variances and forecasting are unavailable; admin quality thresholds are view-scoped and not persisted. The existing analysis workbench has Welch and chi-square tests, but no ANOVA calculation.
 - Avatar data URLs grow the JSON snapshot; the 256px client resize and 512 KB server cap keep this bounded. Large-scale or many-avatar deployments should move to dedicated object storage.

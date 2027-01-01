@@ -200,3 +200,141 @@ html[data-theme] .workspace-overview .role-action-card {
 html[data-theme="dark"] .app-frame :is(.catalog-controls, .report-controls, .member-controls) {
   background: var(--canvas);
 }
+
+html[data-theme="light"] .app-frame {
+  --action: #0f294a;
+  --action-hover: #173c6d;
+  --on-action: #fff;
+  --accent: #2563eb;
+  --accent-strong: #0f294a;
+  --accent-soft: #eaf3fb;
+  --focus: #2563eb;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.sidebar-brand { gap: 8px; }
+.brand-lockup { min-width: 0; gap: 7px; color: #0f294a; }
+html[data-theme] .brand-lockup .brand-symbol {
+  width: 35px;
+  height: 35px;
+  flex: 0 0 35px;
+  border-radius: 0;
+  background: transparent;
+  color: #0f294a;
+}
+.brand-lockup .brand-symbol svg { width: 35px; height: 35px; overflow: visible; }
+.brand-lockup .brand-word {
+  overflow: hidden;
+  color: #0f294a;
+  font: 760 20px/1 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: -.055em;
+  text-overflow: ellipsis;
+}
+html[data-theme="dark"] .brand-lockup,
+html[data-theme="dark"] .brand-word { color: var(--ink); }
+
+.app-frame .topbar {
+  flex-basis: 54px;
+  height: 54px;
+  gap: 12px;
+  border-block-end: 1px solid var(--glass-border);
+  padding-inline: clamp(12px, 2vw, 23px);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(115%);
+  backdrop-filter: blur(12px) saturate(115%);
+}
+.app-frame .topbar-left { flex: 1 1 auto; }
+.app-frame .topbar-search {
+  width: min(250px, 100%);
+  min-width: 150px;
+  height: 34px;
+  justify-content: flex-start;
+  border-color: color-mix(in srgb, var(--line) 78%, transparent);
+  background: color-mix(in srgb, var(--paper) 68%, transparent);
+  color: var(--ink);
+}
+.app-frame .topbar-search-path {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.app-frame .topbar-search-path > span,
+.app-frame .topbar-search-path > b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-frame .topbar-search-path > span { color: var(--muted); }
+.app-frame .topbar-search-path > svg { flex: 0 0 auto; color: var(--muted); }
+.app-frame .topbar-search kbd {
+  margin-left: 2px;
+  border-radius: 4px;
+  padding: 2px 5px;
+  color: var(--muted);
+  font: 9px/1.2 Inter, ui-sans-serif, system-ui, sans-serif;
+}
+.app-frame .topbar-right { gap: 8px; }
+.app-frame .top-avatar-button { width: auto; gap: 3px; border-radius: 999px; padding-inline: 3px 6px; }
+.app-frame .top-avatar-button > svg { color: var(--muted); }
+
+.workspace-overview .overview-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.workspace-overview .overview-primary { width: 100%; }
+.workspace-overview .welcome-actions { gap: 8px; }
+.workspace-overview .role-command-intro h2 { font-size: 17px; line-height: 1.4; }
+.workspace-overview .role-command-intro p:last-child { color: var(--muted); }
+.workspace-overview .role-action-card {
+  min-height: 108px;
+  border-radius: 12px;
+  padding: 13px;
+}
+.workspace-overview .role-action-card b { font-size: 11px; }
+.workspace-overview .role-action-card small { font-size: 10px; }
+.workspace-overview .role-action-badge {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  margin-top: 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 7px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.workspace-overview .overview-empty-state {
+  min-height: 196px;
+  align-content: center;
+  gap: 9px;
+  margin-block-start: 14px;
+  border-radius: 14px;
+  padding: 24px;
+}
+.workspace-overview .overview-empty-state > svg { margin-bottom: 1px; }
+.workspace-overview .overview-empty-state b { font-size: 13px; }
+.workspace-overview .overview-empty-state span { max-width: 520px; color: var(--muted); font-size: 11px; }
+.workspace-overview .overline { letter-spacing: .095em; }
+
+@media (min-width: 1120px) {
+  .app-frame .topbar { flex-basis: 54px; }
+  .workspace-overview .overview-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 701px) and (max-width: 1119px) {
+  .app-frame .topbar-search { width: min(225px, 30vw); min-width: 170px; }
+  .app-frame .topbar-search > .topbar-search-path,
+  .app-frame .topbar-search > kbd { display: flex; }
+}
+@media (max-width: 700px) {
+  .app-frame .topbar { flex-basis: 54px; height: 54px; }
+  .app-frame .topbar-search { width: 44px; min-width: 44px; justify-content: center; padding-inline: 0; }
+  .app-frame .topbar-search > .topbar-search-path,
+  .app-frame .topbar-search > kbd { display: none; }
+  .workspace-overview .welcome-actions { flex-wrap: wrap; }
+  .workspace-overview .role-command-actions { grid-template-columns: 1fr; }
+  .workspace-overview .role-action-card { min-height: 64px; }
+  .workspace-overview .overview-empty-state { min-height: 180px; }
+}

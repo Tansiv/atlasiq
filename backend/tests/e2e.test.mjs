@@ -82,7 +82,7 @@ async function multipart(path, cookie, fields, file) {
 }
 
 async function waitReady(base = BASE) {
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 100; attempt++) {
     try {
       if ((await fetch(`${base}/health`)).ok) return;
     } catch { /* The process may still be starting. */ }
@@ -478,6 +478,57 @@ try {
       body: { dataset_id: ledgerDatasetId },
     });
     assert.equal(report.status, 201);
+    assert.equal(report.json.report.version, 1);
+    assert.equal(report.json.report.versions.length, 1);
+
+    const draft = await req("/api/reports/generate", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { dataset_id: ledgerDatasetId, status: "draft", title: "Working brief" },
+    });
+    assert.equal(draft.status, 201);
+    assert.equal(draft.json.report.status, "draft");
+    assert.equal(draft.json.report.version, 0);
+    const draftEdit = await req(`/api/reports/${draft.json.report.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { title: "Quarterly working brief", markdown: "# Draft findings\n\nReviewed evidence." },
+    });
+    assert.equal(draftEdit.status, 200);
+    assert.equal(draftEdit.json.report.versions.length, 0);
+    const publishedDraft = await req(`/api/reports/${draft.json.report.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { status: "published" },
+    });
+    assert.equal(publishedDraft.status, 200);
+    assert.equal(publishedDraft.json.report.version, 1);
+    assert.equal(publishedDraft.json.report.versions[0].markdown, "# Draft findings\n\nReviewed evidence.");
+    assert.equal((await req(`/api/reports/${draft.json.report.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { title: "Attempted published edit" },
+    })).status, 409);
+    assert.equal((await req(`/api/reports/${draft.json.report.id}`, {
+      method: "PATCH",
+      cookie: analystCookie,
+      body: { status: "archived" },
+    })).status, 404);
+    const nextVersion = await req(`/api/reports/${draft.json.report.id}/versions`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: {},
+    });
+    assert.equal(nextVersion.status, 201);
+    assert.equal(nextVersion.json.report.version, 2);
+    assert.equal(nextVersion.json.report.versions.length, 2);
+    assert.equal(nextVersion.json.report.versions[0].markdown, "# Draft findings\n\nReviewed evidence.");
+    const archived = await req(`/api/reports/${draft.json.report.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { status: "archived" },
+    });
+    assert.equal(archived.json.report.status, "archived");
 
     const invitation = await req("/api/admin/invitations", {
       method: "POST",
@@ -507,6 +558,14 @@ try {
     const reports = await req("/api/reports", { cookie: stakeholderCookie });
     assert.equal(reports.status, 200);
     assert.equal(reports.json.reports.length, 1);
+    assert.equal(reports.json.reports[0].id, report.json.report.id);
+    const restored = await req(`/api/reports/${draft.json.report.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { status: "published" },
+    });
+    assert.equal(restored.json.report.status, "published");
+    assert.equal((await req("/api/reports", { cookie: stakeholderCookie })).json.reports.length, 2);
     assert.equal((await req("/api/datasets", { cookie: stakeholderCookie })).status, 403);
     assert.equal((await req(`/api/datasets/${ledgerDatasetId}`, { cookie: stakeholderCookie })).status, 403);
     assert.equal((await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', cookie: stakeholderCookie, body: {} })).status, 403);
@@ -520,6 +579,8 @@ try {
     assert.match(answer.json.answer, /Decision-ready summary/);
     assert.doesNotMatch(answer.json.answer, /Records analyzed:/);
     assert.equal(answer.json.mode, "evidence-summary");
+    assert.ok(answer.json.sources.some((source) => source.type === "dataset" && source.id === ledgerDatasetId));
+    assert.ok(answer.json.sources.some((source) => source.type === "report" && source.title));
   });
 
   await test("Workspace knowledge RAG is scoped and falls back without provider keys", async () => {
@@ -543,6 +604,7 @@ try {
     assert.match(answer.json.answer, /Relevant workspace knowledge/);
     assert.match(answer.json.answer, /Revenue policy \(Quarterly policy\)/);
     assert.match(answer.json.answer, /recorded in the month of delivery/);
+    assert.ok(answer.json.sources.some((source) => source.type === "knowledge" && source.title === "Revenue policy" && source.chunk_id));
 
     const otherWorkspace = await req("/api/auth/register", {
       method: "POST",
@@ -552,6 +614,19 @@ try {
     const otherCookie = cookieOf(otherWorkspace);
     assert.equal((await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', cookie: otherCookie, body: {} })).status, 404);
     assert.deepEqual((await req("/api/knowledge", { cookie: otherCookie })).json.documents, []);
+    const privateDocument = await req("/api/knowledge", {
+      method: "POST",
+      cookie: otherCookie,
+      body: { title: "Private workspace policy", source: "Confidential", content: "Confidential information belongs only to this workspace." },
+    });
+    assert.equal(privateDocument.status, 201);
+    const scopedAnswer = await req("/api/assistant/ask", {
+      method: "POST",
+      cookie: stakeholderCookie,
+      body: { question: "When is revenue recognition recorded?", dataset_id: ledgerDatasetId },
+    });
+    assert.equal(scopedAnswer.status, 200);
+    assert.ok(scopedAnswer.json.sources.every((source) => source.title !== "Private workspace policy"));
     assert.equal((await req(`/api/knowledge/${document.json.document.id}`, { method: "DELETE", cookie: otherCookie })).status, 404);
 
     assert.equal((await req(`/api/knowledge/${document.json.document.id}`, { method: "DELETE", cookie: analystCookie })).status, 200);
