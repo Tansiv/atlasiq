@@ -2,9 +2,12 @@
 
 ## Done
 
+- Workspace pages use a viewport-locked shell with a fixed backdrop and independent content-pane scrolling; the header and sidebar stay in place on long views.
 - Added workspace navigation and feedback motion, including a keyboard command palette, collapsible sidebar, inspection drawer, animated catalog sorting, chart feedback, and stacked notifications. Assistant replies reveal after the existing API response arrives.
 
-- Adapted the supplied dashboard reference into AtlasIQ?s workspace chrome and Overview. Existing role actions sit above the analytics, with an assistant and recent reports rail on desktop and a stacked layout on smaller screens.
+- Refined the Overview for analytical scanning: key metrics lead the reading order, role-specific next actions follow, and the assistant/reports rail stays visible while scrolling on wide screens. The rail stacks naturally on smaller screens.
+- Added a lazily loaded, role-aware executive briefing with a generated narrative, date and debounced category filters, KPI cards, trend and contribution charts, analyst-only segment quadrants, Pareto concentration, CSV/JSON/print export, and a windowed variance table. Admins see actual source freshness, workspace member and audit-event counts, and a view-scoped data-quality threshold.
+- Executive summary calculations use existing role-view data only; absent targets, forecast intervals, category history, and correlations are explicitly shown as unavailable rather than estimated. Added focused model regression tests.
 
 - Added per-user saved analysis settings for each dataset. Loading detects stale dataset revisions. Settings persist when Supabase snapshot storage is configured. Pinned charts still stay within the open analysis session.
 
@@ -16,6 +19,8 @@
 
 - Redesigned the shared workspace surfaces, typography, touch targets, responsive header, scrollable tables, and light/dark tokens.
 - Added role-prioritized primary navigation with progressive disclosure for remaining permitted tools; server portal/capability filtering remains authoritative.
+- Made the signed-in Admin, Analyst, or Stakeholder portal identity explicit in the Overview, with a role-specific accent; Admin monitoring is labeled as a monitored view, not a portal switch.
+- Bound deferred chart visibility to the workspace’s internal scroll pane so below-the-fold visualizations load when users scroll the portal.
 - Added inline report reading with same-card expansion, inert collapsed content, and preserved downloads.
 - Wired press/save/refresh pulses, theme icon blur crossfades, mask reveals, staggered entrances, passive wheel/touch elastic edge feedback, and reduced-motion overrides.
 - Added shared dialog focus containment, background inertness, Escape compatibility, focus restoration, and a skip link.
@@ -75,4 +80,5 @@
 - The current system uses process-local sessions and a single JSON snapshot for optional persistence.
 - Pinned custom charts are session-local snapshots; reopening the analysis view clears them. Saved-report persistence is not yet implemented.
 - Optional Chromium browser regression coverage is available in `frontend/tests/workspace.browser.mjs`; it requires `CHROME_PATH` and may need execution outside the Windows sandbox because Chromium GPU subprocess startup is denied there. Physical-device touch/screen-reader testing and production performance traces remain outstanding. Local feedback is immediate, but network completion under 400ms is not guaranteed.
+- Role-view summaries expose only six leading categories and do not contain target values or forecast intervals. The executive variance table therefore reports actuals only, while target variances and forecasting are unavailable; admin quality thresholds are view-scoped and not persisted. The existing analysis workbench has Welch and chi-square tests, but no ANOVA calculation.
 - Avatar data URLs grow the JSON snapshot; the 256px client resize and 512 KB server cap keep this bounded. Large-scale or many-avatar deployments should move to dedicated object storage.

@@ -1547,8 +1547,10 @@ tbody tr:hover { background: var(--accent-soft); }
 .skeleton-kicker { width: 120px; height: 9px; }.skeleton-heading { width: min(340px, 75%); height: 29px; }.skeleton-copy { width: min(420px, 85%); height: 12px; }
 .loading-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }.skeleton-metric { height: 132px; border: 1px solid var(--line); background: var(--paper); }
 .loading-panels { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; }.skeleton-panel { height: 280px; border: 1px solid var(--line); background: var(--paper); }
+.deferred-chart-viewport { min-width: 0; }.deferred-chart-placeholder { display: grid; place-items: center; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--muted); font-size: 10px; animation: skeleton-pulse 1.25s ease-in-out infinite; }
 .loading-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }.loading-label .spinner { border-color: var(--line); border-top-color: var(--accent); }
 @keyframes skeleton-pulse { 50% { opacity: .52; } }
+@media (prefers-reduced-motion: reduce) { .deferred-chart-placeholder { animation: none; } }
 .access-denied { display: grid; justify-items: start; max-width: 620px; margin: 8vh auto; padding: 30px; }
 .access-denied-icon { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 8px; background: #fff7ed; color: #c2410c; }.access-denied h1 { margin: 0; color: var(--ink); font-size: 23px; }.access-denied p:not(.overline) { max-width: 500px; margin: 8px 0 18px; color: var(--muted); font-size: 12px; line-height: 1.65; }
 html[data-theme="dark"] .access-denied-icon { background: #431407; color: #fb923c; }

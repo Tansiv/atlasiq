@@ -108,7 +108,12 @@ try {
   }
   for (const [role, cookie] of Object.entries(roles)) {
     await session(cookie);
+    await until('Boolean(document.querySelector(".executive-dashboard"))');
+    assert.equal(await evaluate('document.querySelector(".executive-dashboard").dataset.role'), role);
+    assert.equal(await evaluate('Boolean(document.querySelector(".executive-admin"))'), role === "admin");
     assert.equal(await evaluate('document.querySelector(".app-frame").dataset.role'), role);
+    assert.equal(await evaluate('document.querySelector(".portal-context").dataset.portalRole'), role);
+    assert.match(await evaluate('document.querySelector(".portal-context").textContent.toUpperCase()'), new RegExp(`${role.toUpperCase()} PORTAL`));
     const expected = { admin: ["Overview", "Team & access", "Audit trail"], analyst: ["Overview", "Data catalog", "Query studio"], stakeholder: ["Overview", "Shared reports", "Ask AtlasIQ"] }[role];
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav[aria-label="Workspace navigation"] button')].map(node => node.textContent)`), expected);
     for (const width of [1440, 820, 390, 320]) {
@@ -154,6 +159,53 @@ try {
   assert.equal(await evaluate('document.querySelectorAll(".analysis-final-report .analysis-panel").length'), 2);
   console.log("PASS analytics mode switching, custom chart calculation, pinning and final report state");
   await session(admin.cookie);
+  await until('Boolean(document.querySelector(".executive-dashboard"))');
+  assert.equal(await evaluate('document.querySelectorAll(".executive-kpi").length'), 4);
+  assert.ok(await evaluate('[...document.querySelectorAll(".executive-export button")].some(node => node.textContent === "CSV")'));
+  assert.ok(await evaluate('Boolean(document.querySelector("[aria-label=\\"Data quality alert threshold\\"]"))'));
+  const globalFilter = await evaluate('document.querySelector("[aria-label=\\"Filter executive dashboard categories\\"]") !== null');
+  assert.equal(globalFilter, true);
+  await evaluate('document.querySelector(".content-area").scrollTop = document.querySelector(".content-area").scrollHeight');
+  await until('Boolean(document.querySelector(".role-visual-grid"))');
+  assert.ok(await evaluate('document.querySelector(".metric-grid").compareDocumentPosition(document.querySelector(".role-visual-grid")) & Node.DOCUMENT_POSITION_FOLLOWING'), "Overview metrics precede visualizations in reading order");
+  await evaluate('document.querySelector(".content-area").scrollTop = 500');
+  await delay(120);
+  const railTop = await evaluate('document.querySelector(".overview-rail").getBoundingClientRect().top');
+  await evaluate('document.querySelector(".content-area").scrollTop = 720');
+  await delay(120);
+  assert.ok(Math.abs(await evaluate('document.querySelector(".overview-rail").getBoundingClientRect().top') - railTop) < 2, "The overview tools rail stays in view while scrolling on wide screens");
+  await evaluate('document.querySelector(".content-area").scrollTop = 0');
+  console.log("PASS overview KPI reading order and persistent desktop tools rail");
+  await send("Page.navigate", { url: `${base}/?scroll-check=${++sequence}#profile` });
+  await until('Boolean(document.querySelector(".profile-layout")) && location.hash === "#profile"');
+  if (await evaluate('document.documentElement.dataset.theme !== "dark"')) await evaluate('document.querySelector(".theme-toggle").click()');
+  await until('document.documentElement.dataset.theme === "dark"');
+  assert.ok(await evaluate('document.documentElement.scrollHeight <= document.documentElement.clientHeight + 1'), "The browser viewport remains locked");
+  assert.equal(await evaluate('getComputedStyle(document.documentElement).overflow'), "hidden");
+  assert.equal(await evaluate('getComputedStyle(document.body).overflow'), "hidden");
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("#root")).overflow'), "hidden");
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".content-area")).overflowY'), "auto");
+  assert.ok(await evaluate('document.querySelector(".content-area").scrollHeight > document.querySelector(".content-area").clientHeight'), "Long workspace content scrolls inside its pane");
+  assert.ok(await evaluate('getComputedStyle(document.body).backgroundAttachment.split(",").every(value => value.trim() === "fixed")'), "Dark workspace backdrop stays fixed");
+  const shellBeforeScroll = await evaluate('JSON.stringify([".app-frame", ".sidebar", ".topbar"].map(selector => { const rect = document.querySelector(selector).getBoundingClientRect(); return [selector, rect.top, rect.left, rect.width, rect.height]; }))');
+  await evaluate('document.querySelector(".content-area").scrollTop = document.querySelector(".content-area").scrollHeight');
+  await delay(100);
+  assert.ok(await evaluate('document.querySelector(".content-area").scrollTop > 0'), "The content pane scrolls independently");
+  assert.equal(await evaluate('document.documentElement.scrollTop'), 0, "The page itself does not scroll");
+  assert.equal(await evaluate('JSON.stringify([".app-frame", ".sidebar", ".topbar"].map(selector => { const rect = document.querySelector(selector).getBoundingClientRect(); return [selector, rect.top, rect.left, rect.width, rect.height]; }))'), shellBeforeScroll, "The shell, sidebar, and header remain fixed while the content scrolls");
+  for (const width of [820, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await delay(100);
+    assert.ok(await evaluate('document.documentElement.scrollHeight <= document.documentElement.clientHeight + 1'), `The browser viewport stays locked at ${width}px`);
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".content-area")).overflowY'), "auto", `The content pane remains scrollable at ${width}px`);
+    assert.ok(await evaluate('document.querySelector(".content-area").scrollHeight > document.querySelector(".content-area").clientHeight'), `Long content remains inside the pane at ${width}px`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await evaluate('document.querySelector(".theme-toggle").click()');
+  await until('document.documentElement.dataset.theme === "light"');
+  assert.ok(await evaluate('getComputedStyle(document.body).backgroundAttachment === "fixed"'), "Light workspace backdrop stays fixed");
+  console.log("PASS fixed viewport and backdrop, independent content scrolling at desktop and mobile sizes");
+  await session(admin.cookie);
   await send("Network.emulateNetworkConditions", { offline: false, latency: 500, downloadThroughput: -1, uploadThroughput: -1 });
   await send("Page.reload");
   await until('Boolean(document.querySelector(".loading-workspace"))');
@@ -168,6 +220,7 @@ try {
   await until('Boolean([...document.querySelectorAll("button")].find(node => node.textContent.includes("Invite teammate")))');
   await evaluate('[...document.querySelectorAll("button")].find(node => node.textContent.includes("Invite teammate")).click()');
   await until('Boolean(document.querySelector("[role=dialog]"))');
+  assert.ok(await evaluate('document.querySelector("[role=dialog]").getBoundingClientRect().height > 0'), "Dialogs remain visible inside the fixed app shell");
   assert.ok(await evaluate('document.querySelector("[role=dialog]").contains(document.activeElement)'));
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", modifiers: 8 });
   assert.ok(await evaluate('document.querySelector("[role=dialog]").contains(document.activeElement)'));

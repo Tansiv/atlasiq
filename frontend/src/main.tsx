@@ -1,24 +1,25 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, BarChart3, Bell, Bot, Check,
   ChevronDown, ChevronRight, CircleHelp, Database, Download, FileBarChart2,
   Eye, EyeOff, FileClock, FilePlus2, Gauge, KeyRound, LayoutDashboard, LockKeyhole,
-  FileText, LogOut, Menu, MessageSquareText, Moon, MoreHorizontal, Plus, Search, Send,
+  FileText, LogOut, Menu, MessageSquareText, Moon, Plus, Search, Send,
   Settings2, ShieldCheck, Sparkles, Table2, Upload, Users, X, Trash2, ArchiveRestore,
   Sun, UserCircle,
 } from "lucide-react";
-import {
-  Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Rectangle,
-  Tooltip, XAxis, YAxis,
-} from "recharts";
 import "@fontsource-variable/manrope";
 import "./styles.css";
 import "./workspaceDesign.css";
 import "./workspaceInteractions.css";
-import { workspacePriorities, reportAuthorCounts } from "./workspaceModel";
+import { workspacePriorities } from "./workspaceModel";
 import { useTableMotion, useNavigationPill, useWorkspaceMotion } from "./workspaceMotion";
 import { validateProfileChanges } from "./profileValidation";
-import { EnterpriseAnalysis } from "./EnterpriseAnalysis";
+const EnterpriseAnalysis = lazy(() => import("./EnterpriseAnalysis").then(module => ({ default: module.EnterpriseAnalysis })));
+const ExecutiveDashboard = lazy(() => import("./ExecutiveDashboard").then(module => ({ default: module.ExecutiveDashboard })));
+const EdaCards = lazy(() => import("./OverviewVisualizations").then(module => ({ default: module.EdaCards })));
+const RoleVisualizations = lazy(() => import("./OverviewVisualizations").then(module => ({ default: module.RoleVisualizations })));
+const OverviewCharts = lazy(() => import("./OverviewVisualizations").then(module => ({ default: module.OverviewCharts })));
+const QueryResultChart = lazy(() => import("./OverviewVisualizations").then(module => ({ default: module.QueryResultChart })));
 
 type Role = "admin" | "analyst" | "stakeholder";
 type ViewId = "overview" | "catalog" | "sql" | "reports" | "assistant" | "team" | "audit" | "profile";
@@ -259,13 +260,6 @@ const assistantExperience: Record<Role, {
 };
 const fmt = new Intl.NumberFormat("en-US");
 const money = (value: string | number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(Number(value) || 0);
-const compactMetric = (value: number, currency: boolean) => {
-  const abs = Math.abs(value);
-  const prefix = currency ? "$" : "";
-  if (abs >= 1_000_000) return `${prefix}${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (abs >= 1_000) return `${prefix}${(value / 1_000).toFixed(abs >= 10_000 ? 0 : 1).replace(/\.0$/, "")}k`;
-  return currency ? money(value) : fmt.format(value);
-};
 const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_SIZE = 256;
@@ -592,21 +586,6 @@ function MetricCard({ label, value, note, icon: Icon, tone = "mint" }: { label: 
   </article>;
 }
 
-function EdaCards({ exploratory, metricLabel, formatMetric }: {
-  exploratory: Insight["exploratory"];
-  metricLabel: string;
-  formatMetric: (value: string | number) => string;
-}) {
-  if (!exploratory) return null;
-  const { histogram, correlation_matrix: correlations, grouped_summary: groups, word_frequency: words, ngrams, tf_idf_keyphrases: keyphrases, entity_candidates: entities, sentiment_distribution: sentiment } = exploratory;
-  return <section className="eda-grid" aria-label="Recommended exploratory analysis">
-    {histogram.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL DISTRIBUTION</p><h2>{metricLabel} histogram</h2></div><span className="tiny-tag">Distribution</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, bottom: 8, left: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} allowDecimals={false} /><Tooltip contentStyle={{ borderRadius: 10, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" }} /><Bar animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} dataKey="count" fill="var(--chart-primary)" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></article>}
-    {groups.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">CATEGORY × MEASURE</p><h2>Grouped summary</h2></div><span className="tiny-tag">Mean · median · IQR</span></div><div className="table-scroll eda-table"><table><thead><tr><th>Group</th><th>Rows</th><th>Mean</th><th>Median</th><th>IQR</th><th>Std dev</th></tr></thead><tbody>{groups.map((group) => <tr key={group.label}><td>{group.label}</td><td>{fmt.format(group.count)}</td><td>{formatMetric(group.mean)}</td><td>{formatMetric(group.median)}</td><td>{formatMetric(group.iqr)}</td><td>{formatMetric(group.standard_deviation)}</td></tr>)}</tbody></table></div></article>}
-    {correlations.length > 1 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">NUMERICAL RELATIONSHIPS</p><h2>Correlation heatmap</h2></div><span className="tiny-tag">Pearson r</span></div><div className="table-scroll eda-table"><table className="correlation-table"><thead><tr><th>Field</th>{correlations.map((row) => <th key={row.name}>{row.name}</th>)}</tr></thead><tbody>{correlations.map((row) => <tr key={row.name}><th>{row.name}</th>{row.values.map((cell) => <td key={cell.column} style={cell.value === null ? undefined : { backgroundColor: cell.value >= 0 ? `rgba(111, 151, 70, ${Math.abs(cell.value) * .32})` : `rgba(186, 112, 90, ${Math.abs(cell.value) * .32})` }}>{cell.value === null ? "—" : cell.value.toFixed(2)}</td>)}</tr>)}</tbody></table></div></article>}
-    {words.length > 0 && <article className="surface-card eda-card"><div className="section-heading"><div><p className="overline">TEXT CORPUS</p><h2>Frequent terms & sentiment</h2></div><span className="tiny-tag">Heuristic NLP</span></div><div className="eda-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={words.slice(0, 8)} layout="vertical" margin={{ top: 4, right: 8, bottom: 4, left: 4 }}><XAxis type="number" hide /><YAxis type="category" dataKey="word" width={76} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={{ borderRadius: 10, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" }} /><Bar animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} dataKey="count" fill="var(--chart-primary)" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div><div className="sentiment-row"><span>Positive <b>{sentiment.positive}</b></span><span>Neutral <b>{sentiment.neutral}</b></span><span>Negative <b>{sentiment.negative}</b></span></div><div className="text-enrichment"><span>Keyphrases: {keyphrases.slice(0, 5).map((item) => item.term).join(", ") || "—"}</span><span>Frequent n-grams: {ngrams.slice(0, 4).map((item) => item.phrase).join(", ") || "—"}</span><span>Entity candidates: {entities.slice(0, 5).map((item) => item.entity).join(", ") || "—"}</span></div></article>}
-  </section>;
-}
-
 function RoleCommandCenter({ user, insight, reports, datasets, onGo, onGenerate, busy }: {
   user: User;
   insight: Insight | null;
@@ -649,34 +628,36 @@ function RoleCommandCenter({ user, insight, reports, datasets, onGo, onGenerate,
   </section>;
 }
 
-function RoleVisualizations({ user, insight, datasets, reports }: { user: User; insight: Insight | null; datasets: Dataset[]; reports: Report[] }) {
-  const tooltipStyle = { borderRadius: 8, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" };
-  if (user.role === "admin") {
-    const qualityData = datasets.map((dataset) => ({ name: dataset.name.length > 14 ? `${dataset.name.slice(0, 13)}…` : dataset.name, quality: dataset.quality_score.overall, rows: dataset.row_count }));
-    const roleData = reportAuthorCounts(reports).map(({ role, value }, index) => ({ name: roleLabels[role], value, fill: ["#2563eb", "#60a5fa", "#93c5fd"][index] }));
-    return <section className="role-visual-grid" aria-label="Admin governance visualizations">
-      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">DATA GOVERNANCE</p><h2>Source health by dataset</h2></div><span className="tiny-tag">{datasets.length} sources</span></div>{qualityData.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={qualityData} margin={{ top: 8, right: 8, left: -20, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} formatter={(value, name) => [name === "quality" ? `${value}%` : fmt.format(Number(value)), name === "quality" ? "Health" : "Rows"]} /><Bar animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} dataKey="quality" fill="var(--chart-primary)" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">Upload a source to see governance coverage.</div>}</article>
-      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">WORKSPACE OUTPUT</p><h2>Report authorship mix</h2></div><span className="tiny-tag">Published briefs</span></div>{reports.length ? <div className="role-donut"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} data={roleData} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="78%" paddingAngle={3}><Cell fill="#2563eb" /><Cell fill="#60a5fa" /><Cell fill="#93c5fd" /></Pie><Tooltip contentStyle={tooltipStyle} /></PieChart></ResponsiveContainer><div className="role-legend">{roleData.map((item) => <span key={item.name}><i style={{ background: item.fill }} />{item.name}<b>{item.value}</b></span>)}</div></div> : <div className="role-chart-empty">Published reports will appear here.</div>}</article>
-    </section>;
-  }
-  if (user.role === "analyst") {
-    const histogram = insight?.exploratory?.histogram ?? [];
-    const groups = (insight?.exploratory?.grouped_summary ?? []).slice(0, 6);
-    return <section className="role-visual-grid" aria-label="Analyst analysis visualizations">
-      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">DISTRIBUTION CHECK</p><h2>Where values cluster</h2></div><span className="tiny-tag">{insight?.metric_name ?? "Metric"}</span></div>{histogram.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={histogram} margin={{ top: 8, right: 8, left: -20, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 8 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} allowDecimals={false} /><Tooltip contentStyle={tooltipStyle} /><Bar animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} dataKey="count" fill="var(--chart-primary)" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">Choose a numeric source to inspect its distribution.</div>}</article>
-      <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">SEGMENT COMPARISON</p><h2>Average by group</h2></div><span className="tiny-tag">Mean</span></div>{groups.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={groups} layout="vertical" margin={{ top: 4, right: 10, left: 12, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" horizontal={false} /><XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis type="category" dataKey="label" width={70} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} /><Bar animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} dataKey="mean" fill="#60a5fa" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">A category and numeric field are needed for comparison.</div>}</article>
-    </section>;
-  }
-  const monthly = insight?.charts.monthly_series ?? [];
-  const categories = (insight?.charts.category_series ?? []).slice(0, 5);
-  return <section className="role-visual-grid" aria-label="Stakeholder decision visualizations">
-    <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">DECISION TREND</p><h2>Verified movement over time</h2></div><span className="tiny-tag">Monthly</span></div>{monthly.length > 1 ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><LineChart data={monthly} margin={{ top: 8, right: 8, left: -20, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} /><Line animationDuration={380} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} type="monotone" dataKey="value" stroke="var(--chart-primary)" strokeWidth={2.5} dot={false} /></LineChart></ResponsiveContainer></div> : <div className="role-chart-empty">A verified time series will appear after dated records are available.</div>}</article>
-    <article className="surface-card role-chart-card"><div className="section-heading"><div><p className="overline">WHAT DRIVES THE RESULT</p><h2>Leading categories</h2></div><span className="tiny-tag">Top five</span></div>{categories.length ? <div className="role-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categories} layout="vertical" margin={{ top: 4, right: 10, left: 12, bottom: 4 }}><CartesianGrid stroke="var(--chart-grid)" horizontal={false} /><XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><YAxis type="category" dataKey="label" width={80} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 9 }} /><Tooltip contentStyle={tooltipStyle} /><Bar animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} dataKey="value" fill="#2563eb" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer></div> : <div className="role-chart-empty">Category comparisons will appear when the report has segments.</div>}</article>
-  </section>;
+function ChartViewport({ children, label, minHeight }: { children: ReactNode; label: string; minHeight: number }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    if (!("IntersectionObserver" in window)) {
+      setVisible(true);
+      return;
+    }
+    const scrollRoot = element.closest(".content-area");
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { root: scrollRoot, rootMargin: "180px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={viewport} className="deferred-chart-viewport" style={{ minHeight }} aria-busy={!visible}>
+    {visible
+      ? <Suspense fallback={<div className="deferred-chart-placeholder" style={{ minHeight }} role="status">Loading {label}…</div>}>{children}</Suspense>
+      : <div className="deferred-chart-placeholder" style={{ minHeight }} aria-label={`Deferred ${label}`} />}
+  </div>;
 }
 
-function Overview({ user, insight, reports, datasets, monitorRole, onSelectDataset, onMonitorRoleChange, onGo, onGenerate, busy }: {
+function Overview({ user, insight, reports, datasets, members, events, monitorRole, onSelectDataset, onMonitorRoleChange, onGo, onGenerate, busy }: {
   user: User; insight: Insight | null; reports: Report[]; datasets: Dataset[];
+  members: TeamMember[]; events: AuditEvent[];
   monitorRole: Role; onSelectDataset: (id: string) => void; onMonitorRoleChange: (role: Role) => void;
   onGo: (view: ViewId) => void;
   onGenerate: () => void; busy: boolean;
@@ -694,7 +675,7 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
 
   return <div className="page-enter workspace-overview">
     <div className="welcome-row">
-      <div><p className="overline">YOUR WORKSPACE · {roleLabels[dashboardRole].toUpperCase()} VIEW{user.role === "admin" && monitorRole !== "admin" ? " · ADMIN MONITORING" : ""}</p><h1>Good morning, {user.name.split(" ")[0]}<span className="greeting-dot">.</span></h1><p className="page-lede">{roleDescription[dashboardRole]}</p></div>
+      <div><p className="overline portal-context" data-portal-role={user.role}><span className="portal-context-dot" aria-hidden="true" /><span>{roleLabels[user.role]} portal</span>{dashboardRole !== user.role && <span className="portal-context-mode">· Monitoring {roleLabels[dashboardRole]} view</span>}</p><h1>Good morning, {user.name.split(" ")[0]}<span className="greeting-dot">.</span></h1><p className="page-lede">{roleDescription[dashboardRole]}</p></div>
       <div className="welcome-actions">
         {user.role === "admin" && <label className="dataset-select"><ShieldCheck size={15} /><select aria-label="Monitor role" value={monitorRole} onChange={(event) => onMonitorRoleChange(event.target.value as Role)}><option value="admin">Admin view</option><option value="analyst">Monitor Analyst</option><option value="stakeholder">Monitor Stakeholder</option></select><ChevronDown size={14} /></label>}
         {datasets.length > 0 && <label className="dataset-select"><Database size={15} /><select aria-label="Select dataset" value={selectedDataset} onChange={(event) => { setSelectedDataset(event.target.value); onSelectDataset(event.target.value); }}>{datasets.map((dataset) => <option value={dataset.id} key={dataset.id}>{dataset.name}</option>)}</select><ChevronDown size={14} /></label>}
@@ -703,47 +684,40 @@ function Overview({ user, insight, reports, datasets, monitorRole, onSelectDatas
     </div>
     <div className="overview-columns">
     <div className="overview-primary">
+    {insight && <section className="metric-grid">
+      <MetricCard label={dashboardRole === "stakeholder" ? "Data health" : `Tracked ${metricLabel}`} value={dashboardRole === "stakeholder" ? `${insight?.quality_score.overall ?? 0}%` : formatMetric(totalAmount)} note={dashboardRole === "stakeholder" ? "Quality checks passed" : `Verified from ${insight?.dataset_name ?? "workspace data"}`} icon={Gauge} tone="mint" />
+      <MetricCard label="Records analyzed" value={fmt.format(insight?.dataset_row_count ?? 0)} note="Across the selected data source" icon={Database} tone="blue" />
+      <MetricCard label="Leading category" value={bestCategory?.label ?? "—"} note={bestCategory ? `${formatMetric(bestCategory.value)} verified volume` : "No category breakdown"} icon={BarChart3} tone="lilac" />
+      <MetricCard label="Published reports" value={String(reports.length).padStart(2, "0")} note={reports.length ? "Ready for your team" : "Create your first brief"} icon={FileBarChart2} tone="amber" />
+    </section>}
     <RoleCommandCenter user={user} insight={insight} reports={reports} datasets={datasets} onGo={onGo} onGenerate={onGenerate} busy={busy} />
-    {insight && <RoleVisualizations user={{ ...user, role: dashboardRole }} insight={insight} datasets={datasets} reports={reports} />}
+    {insight && <ChartViewport label="executive briefing" minHeight={560}>
+      <ExecutiveDashboard
+        insight={insight}
+        role={dashboardRole}
+        isAdmin={user.role === "admin"}
+        datasets={datasets}
+        members={members}
+        events={events}
+      />
+    </ChartViewport>}
+    {insight && <ChartViewport label="role visualizations" minHeight={280}>
+      <RoleVisualizations role={dashboardRole} insight={insight} datasets={datasets} reports={reports} />
+    </ChartViewport>}
     {!insight ? <section className="surface-card empty-state dashboard-empty">
       <Database size={27} />
       <b>No data in this workspace yet</b>
       <span>{can(user, "dataset:upload") ? "Add data in a supported tabular, text, or archive format to begin exploring." : "Ask a workspace Admin or Analyst to add data or publish an analysis."}</span>
       {can(user, "dataset:upload") && <button className="button button-dark" onClick={() => onGo("catalog")}><Upload size={15} /> Add your first dataset</button>}
     </section> : <>
-    <section className="metric-grid">
-      <MetricCard label={dashboardRole === "stakeholder" ? "Data health" : `Tracked ${metricLabel}`} value={dashboardRole === "stakeholder" ? `${insight?.quality_score.overall ?? 0}%` : formatMetric(totalAmount)} note={dashboardRole === "stakeholder" ? "Quality checks passed" : `Verified from ${insight?.dataset_name ?? "workspace data"}`} icon={Gauge} tone="mint" />
-      <MetricCard label="Records analyzed" value={fmt.format(insight?.dataset_row_count ?? 0)} note="Across the selected data source" icon={Database} tone="blue" />
-      <MetricCard label="Leading category" value={bestCategory?.label ?? "—"} note={bestCategory ? `${formatMetric(bestCategory.value)} verified volume` : "No category breakdown"} icon={BarChart3} tone="lilac" />
-      <MetricCard label="Published reports" value={String(reports.length).padStart(2, "0")} note={reports.length ? "Ready for your team" : "Create your first brief"} icon={FileBarChart2} tone="amber" />
-    </section>
-    {dashboardRole !== "stakeholder" && <section className="chart-grid">
-      <article className="surface-card trend-card">
-        <div className="section-heading"><div><p className="overline">PERFORMANCE</p><h2>{`${metricLabel.charAt(0).toUpperCase()}${metricLabel.slice(1)} over time`}</h2></div><span className="tiny-tag"><span /> Verified data</span></div>
-        <div className="chart-total">{formatMetric(totalAmount)}<span> tracked</span></div>
-        {monthlyData.length > 1 ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><BarChart data={monthlyData} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
-          <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
-          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 11 }} dy={10} />
-          <YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 11 }} tickFormatter={(value: number) => compactMetric(value, Boolean(insight?.metric_currency))} width={72} />
-          <Tooltip cursor={{ stroke: "var(--accent)", strokeWidth: 1 }} formatter={(value) => [formatMetric(Number(value)), metricLabel]} contentStyle={{ borderRadius: 12, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)", boxShadow: "0 10px 24px #17251d12" }} />
-          <Bar isAnimationActive={false} dataKey="value" fill="var(--chart-primary)" maxBarSize={14} shape={(props) => <Rectangle {...props} radius={[4, 4, 0, 0]} className={`staggered-bar ${Number(props.value) < 0 ? "negative" : ""}`} style={{ animationDelay: `${Math.min(props.index, 12) * 22}ms` }} />} />
-        </BarChart></ResponsiveContainer></div> : <div className="empty-chart">There are not enough dated records for a trend yet.</div>}
-        <div className="chart-footnote"><span><span className="legend-dot green" />{metricLabel}</span><span>Monthly {insight?.metric_currency ? "· USD" : ""}</span></div>
-      </article>
-      <article className="surface-card category-card">
-        <div className="section-heading"><div><p className="overline">WHERE IT'S COMING FROM</p><h2>Category mix</h2></div><button className="icon-quiet" onClick={() => onGo("catalog")} aria-label="Open data catalog"><MoreHorizontal size={19} /></button></div>
-        {categoryData.length ? <div className="category-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={categoryData.slice(0, 5)} layout="vertical" margin={{ left: 4, right: 14, top: 4, bottom: 0 }} barCategoryGap={16}>
-          <CartesianGrid stroke="var(--chart-grid)" horizontal={false} />
-          <XAxis type="number" hide />
-          <YAxis type="category" dataKey="label" width={94} axisLine={false} tickLine={false} tick={{ fill: "var(--chart-tick)", fontSize: 11.5 }} tickFormatter={(label: string) => label.length > 16 ? `${label.slice(0, 15)}…` : label} />
-          <Tooltip formatter={(value) => [formatMetric(Number(value)), metricLabel]} cursor={{ fill: "var(--chart-hover)" }} contentStyle={{ borderRadius: 12, border: "1px solid var(--line)", backgroundColor: "var(--paper)", color: "var(--ink)" }} />
-          <Bar animationDuration={280} animationBegin={0} isAnimationActive={!window.matchMedia("(prefers-reduced-motion: reduce)").matches} dataKey="value" fill="var(--chart-primary)" radius={[0, 5, 5, 0]} maxBarSize={15} />
-        </BarChart></ResponsiveContainer></div> : <div className="empty-chart">No category comparison available.</div>}
-        <div className="category-foot"><span className="legend-dot green" /> Top category contributes <b>{bestCategory && totalAmount ? `${Math.round(bestCategory.value / totalAmount * 100)}%` : "—"}</b> of tracked {metricLabel}</div>
-      </article>
-    </section>
-    }
-    {dashboardRole === "analyst" && <EdaCards exploratory={insight?.exploratory} metricLabel={metricLabel} formatMetric={formatMetric} />}
+    {dashboardRole !== "stakeholder" && <ChartViewport label="performance charts" minHeight={460}>
+      <OverviewCharts monthlyData={monthlyData} categoryData={categoryData} metricLabel={metricLabel} totalAmount={totalAmount}
+        isCurrency={Boolean(insight?.metric_currency)} formatMetric={formatMetric} bestCategory={bestCategory}
+        onOpenCatalog={() => onGo("catalog")} />
+    </ChartViewport>}
+    {dashboardRole === "analyst" && insight?.exploratory && <ChartViewport label="exploratory analysis" minHeight={440}>
+      <EdaCards exploratory={insight.exploratory} metricLabel={metricLabel} formatMetric={formatMetric} />
+    </ChartViewport>}
     <section className="lower-grid">
       <article className="surface-card findings-card">
         <div className="section-heading"><div><p className="overline">SIGNALS, NOT NOISE</p><h2>What stands out</h2></div><span className="evidence-ref">{insight?.evidence_id ?? "—"}</span></div>
@@ -1024,16 +998,9 @@ function QuerySparkline({ result }: { result: QueryResult }) {
   }));
   return <div className="query-sparkline">
     <span>{column} ? first {rows.length} rows</span>
-    <div className="query-sparkline-chart">
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={points} accessibilityLayer aria-label={`Query result preview for ${column}`}>
-          <XAxis dataKey="row" hide />
-          <YAxis domain={["auto", "auto"]} hide />
-          <Tooltip labelFormatter={row => `Row ${row}`} formatter={value => [fmt.format(Number(value)), column]} />
-          <Line dataKey="value" stroke="var(--chart-primary)" strokeWidth={2} dot={false} isAnimationActive={false} />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
+    <ChartViewport label="query result preview" minHeight={48}>
+      <div className="query-sparkline-chart"><QueryResultChart column={column} points={points} /></div>
+    </ChartViewport>
   </div>;
 }
 
@@ -1685,7 +1652,7 @@ function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { us
   const content = (() => {
     if (!canView(user, view)) return <AccessDenied onBack={() => setView(roleView(user.portal?.default_view ?? "overview"))} />;
     if (loading && !insight) return <LoadingWorkspace />;
-    if (view === "overview") return <><Overview user={user} insight={insight} reports={reports} datasets={datasets} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />{user.role === "analyst" && <Assignments />}</>;
+    if (view === "overview") return <><Overview user={user} insight={insight} reports={reports} datasets={datasets} members={members} events={events} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />{user.role === "analyst" && <Assignments />}</>;
     if (view === "catalog" && showTrash) return <TrashView datasets={trashDatasets.filter(dataset => !deletingIds.includes(dataset.id))} user={user} onRestore={restoreDataset} onPurge={(id, name) => openDeleteConfirm(id, name, true)} onBack={() => setShowTrash(false)} busy={actionBusy} />;
     if (view === "catalog") return <Catalog datasets={datasets.filter(dataset => !deletingIds.includes(dataset.id))} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} onDelete={(id, name) => openDeleteConfirm(id, name, false)} onDeleteMany={openBulkDeleteConfirm} onOpenTrash={() => { void loadTrash(); setShowTrash(true); }} trashCount={trashDatasets.length} busy={actionBusy} />;
     if (view === "reports") return <ReportsView reports={reports} user={user} hasDatasets={datasets.length > 0} onGenerate={generateReport} busy={actionBusy} onDownload={downloadReport} />;
@@ -1694,7 +1661,7 @@ function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { us
     if (view === "sql" && can(user, "sql:execute")) return <QueryStudio datasets={datasets} result={queryResult} onRun={runQuery} onExport={exportQuery} busy={actionBusy} />;
     if (view === "team" && can(user, "users:manage")) return <><Team members={members} user={user} onRoleChange={updateRole} busy={busyMember} onNotify={notify} /><Assignments members={members} /></>;
     if (view === "audit" && can(user, "audit:read")) return <Audit events={events} />;
-    return <Overview user={user} insight={insight} reports={reports} datasets={datasets} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
+    return <Overview user={user} insight={insight} reports={reports} datasets={datasets} members={members} events={events} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />;
   })();
 
   return <div className="app-frame" data-role={user.role} data-sidebar-collapsed={sidebarCollapsed}>
@@ -1760,7 +1727,9 @@ function AppShell({ user, onSignOut, theme, onToggleTheme, onUserUpdated }: { us
         {!!inspect.profile.recommendations?.length && <div className="profile-recommendations"><b>Suggested analysis</b><div>{inspect.profile.recommendations.map((recommendation) => <span key={recommendation}>{recommendation.replace(/-/g, " ")}</span>)}</div></div>}
         <div className="table-scroll"><table><thead><tr><th>Field</th><th>Detected type</th><th>Missing</th><th>Unique</th><th>Outliers</th></tr></thead><tbody>{inspect.profile.columns.map((column) => <tr key={column.name}><td>{column.name}</td><td>{column.semantic_type ?? column.type}{column.subtype ? ` · ${column.subtype}` : ""}</td><td>{column.null_pct}%</td><td>{fmt.format(column.distinct_count)}</td><td>{column.outlier_count ?? "—"}</td></tr>)}</tbody></table></div>
         {can(user, "dataset:upload") && <button className="button button-dark full-button" onClick={autoCleanDataset} disabled={actionBusy}><Settings2 size={15} />{actionBusy ? "Cleaning…" : "Auto-clean & normalize"}</button>}
-        <EnterpriseAnalysis key={`${inspect.dataset.id}:${inspect.dataset.sha256 ?? inspect.dataset.row_count}`} datasetId={inspect.dataset.id} revision={inspect.dataset.sha256} request={api} />
+        <Suspense fallback={<div className="loading-label" role="status"><span className="spinner dark" />Loading the analysis workbench…</div>}>
+          <EnterpriseAnalysis key={`${inspect.dataset.id}:${inspect.dataset.sha256 ?? inspect.dataset.row_count}`} datasetId={inspect.dataset.id} revision={inspect.dataset.sha256} request={api} />
+        </Suspense>
       </section>
     </div>}
     {combineOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCombineOpen(false); }}><section className="surface-card detail-modal combine-modal" role="dialog" aria-modal="true" aria-labelledby="combine-title"><div className="modal-header"><div><p className="overline">DATA PREPARATION</p><h2 id="combine-title">Combine datasets</h2></div><button className="icon-quiet" onClick={() => setCombineOpen(false)} aria-label="Close"><X size={18} /></button></div><form className="combine-form" onSubmit={combineDatasets}>{relationships.length > 0 && <div className="relation-suggestions"><b>Detected join candidates</b>{relationships.slice(0, 5).map((relation) => <button type="button" className="relation-suggestion" key={`${relation.left_dataset_id}:${relation.left_key}:${relation.right_dataset_id}:${relation.right_key}`} onClick={() => applyRelationship(relation)}><span><b>{relation.left_dataset_name}.{relation.left_key}</b><small>↔ {relation.right_dataset_name}.{relation.right_key}</small></span><i>{relation.overlap_pct}% overlap</i></button>)}</div>}<label>First dataset<select value={leftId} onChange={(event) => { setLeftId(event.target.value); setLeftKey(""); }}>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><label>Second dataset<select value={rightId} onChange={(event) => { setRightId(event.target.value); setRightKey(""); }}>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label><label>How should records be combined?<select value={combineMode} onChange={(event) => setCombineMode(event.target.value)}><option value="inner">Match rows (inner join)</option><option value="left">Keep all from first (left join)</option><option value="union">Append rows (union)</option></select></label>{combineMode !== "union" && <div className="key-pair"><label>First join field<select required value={leftKey} onChange={(event) => setLeftKey(event.target.value)}><option value="">Choose field</option>{(currentLeft?.columns ?? []).map((column) => <option key={column}>{column}</option>)}</select></label><span>=</span><label>Second join field<select required value={rightKey} onChange={(event) => setRightKey(event.target.value)}><option value="">Choose field</option>{(currentRight?.columns ?? []).map((column) => <option key={column}>{column}</option>)}</select></label></div>}<label>New dataset name<input value={combineName} onChange={(event) => setCombineName(event.target.value)} required /></label><button className="button button-dark full-button" disabled={actionBusy}><Settings2 size={15} />Create combined dataset</button></form></section></div>}

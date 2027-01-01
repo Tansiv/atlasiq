@@ -16,9 +16,55 @@ html[data-theme="dark"] .app-frame {
   --chart-hover: #303d47;
 }
 
-.app-frame { background: var(--canvas); }
-.app-frame .topbar { background: var(--paper); }
-.app-frame .main-shell { background: var(--canvas); }
+html:has(.app-frame),
+body:has(.app-frame),
+body:has(.app-frame) #root {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+body:has(.app-frame) { min-height: 0; }
+body:has(.app-frame) #root { height: 100%; }
+.app-frame {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--canvas);
+}
+body:has(.app-frame),
+html[data-theme="dark"] body:has(.app-frame) { background-attachment: fixed; }
+.app-frame .topbar {
+  position: relative;
+  top: auto;
+  flex: 0 0 60px;
+  background: var(--paper);
+}
+.app-frame .main-shell {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.app-frame .content-area {
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+}
+.app-frame .content-area .table-scroll { max-height: none; }
+.app-frame .legal-footer { flex: 0 0 auto; }
 html[data-theme="dark"] .app-frame .button-dark { background: #ff803d; color: #201409; }
 html[data-theme="dark"] .app-frame .button-dark:hover:not(:disabled) { background: #ffa06b; }
 html[data-theme="dark"] .app-frame .main-nav button.active {
@@ -40,6 +86,17 @@ html[data-theme="dark"] .workspace-overview .role-action-card:nth-child(3) .role
 .overview-rail { display: grid; gap: 14px; }
 .workspace-overview .welcome-row { margin-bottom: 20px; }
 .workspace-overview .welcome-row h1 { font-size: clamp(24px, 2.25vw, 34px); }
+.workspace-overview .portal-context {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .11em;
+}
+.portal-context-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: var(--role-accent); }
+.portal-context-mode { color: var(--muted); font-weight: 700; }
 html[data-theme] .workspace-overview .role-command-center {
   display: block;
   border: 0;
@@ -91,6 +148,7 @@ html[data-theme] .workspace-overview .role-action-card {
   }
   .app-frame {
     width: min(1320px, calc(100% - 72px));
+    height: calc(100vh - clamp(32px, 9vh, 90px));
     height: calc(100dvh - clamp(32px, 9vh, 90px));
     min-height: 0;
     margin: clamp(16px, 4.5vh, 45px) auto;
@@ -101,7 +159,9 @@ html[data-theme] .workspace-overview .role-action-card {
   .app-frame .sidebar {
     position: relative;
     inset: auto;
+    align-self: stretch;
     width: 210px;
+    height: auto;
     flex: 0 0 210px;
     overflow-y: auto;
     border-radius: 24px 0 0 24px;
@@ -110,26 +170,29 @@ html[data-theme] .workspace-overview .role-action-card {
   .app-frame .main-shell {
     display: flex;
     flex-direction: column;
+    height: 100%;
     min-height: 0;
     margin-left: 0;
     border-radius: 0 24px 24px 0;
   }
   .app-frame .topbar {
     position: relative;
+    top: auto;
     flex: 0 0 60px;
     border-radius: 0 24px 0 0;
     padding-inline: 23px;
   }
   .app-frame .content-area {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
     padding: 26px 23px;
-    scrollbar-width: thin;
   }
-  .app-frame .legal-footer { flex: 0 0 auto; }
   .overview-columns { grid-template-columns: minmax(0, 1fr) minmax(215px, 29%); }
   .workspace-overview .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-overview .overview-rail { position: sticky; top: 16px; }
+}
+@media (max-width: 700px) {
+  .app-frame { display: block; }
+  .app-frame .main-shell { width: 100%; margin-left: 0; }
+  .app-frame .topbar { flex-basis: 54px; }
 }
 @media (max-width: 520px) {
   .workspace-overview .role-command-actions { grid-template-columns: 1fr; }
