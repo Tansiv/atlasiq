@@ -1,0 +1,67 @@
+# Workspace frontend design
+
+The React 19 application retains its API client, server portal contract, capability guards, and data state in `frontend/src/main.tsx`. This redesign adds no dependencies or API changes. The existing profile and avatar changes are preserved.
+
+## Roles and navigation
+
+`workspaceModel.ts` defines the three frequent destinations per role. The server contract and `canView` filter are applied before presenting navigation. Remaining permitted views are in the keyboard-accessible **More workspace tools** disclosure, which opens when a secondary route is active. Authorization continues to live on the server.
+
+| Role | Primary navigation | Workflow and visual emphasis |
+| --- | --- | --- |
+| Admin | Overview, Team & access, Audit trail | Blue identity rule; access review, recent activity, source health, and actual report authorship counts. Catalog, SQL, and publishing remain available in the disclosure. |
+| Analyst | Overview, Data catalog, Query studio | Green identity rule; quality review, repeatable analysis, publishing, and direct source selection. Reports and assistant remain accessible. |
+| Stakeholder | Overview, Shared reports, Ask AtlasIQ | Warm identity rule; verified trends, published briefs, and evidence-based questions. Duplicate analysis charts and exploratory tables are omitted from the briefing; no raw-data or authoring capabilities are added. |
+
+## Tokens and component contracts
+
+The final workspace-system section of `styles.css` is authoritative over the older theme rules. Components use the same tokens in light and dark mode. Existing compatibility tokens remain in place to avoid changing chart and form behavior.
+
+| Token | Light | Dark / behavior |
+| --- | --- | --- |
+| `--canvas` | `#f4f5f2` | `#101918` |
+| `--paper` | `#ffffff` | `#182321` |
+| `--ink` | `#202c2b` | `#edf4ef` |
+| `--muted` | `#526361` | `#b0c2b9` |
+| `--accent` | `#247564` | `#85cbb0` |
+| `--accent-soft` | `#e9f4ee` | `#263e34` |
+| `--radius-sm/md/lg` | 10 / 16 / 24px | Same |
+| `--space-1/2/3/4/6` | 4 / 8 / 12 / 16 / 24px | Existing spacing scale |
+| `--motion-fast/layout` | 160 / 320ms | Reduced motion overrides both |
+
+Manrope remains locally bundled. Titles use fluid 26–36px sizing and tighter tracking. Body and table text have increased spacing; numerical values retain tabular figures. Primary buttons and common icon controls have a minimum 44px target. Mobile inputs use 16px text. At 700px the existing navigation drawer replaces the fixed sidebar; at 420px the compact header prioritizes navigation, questions, appearance, and profile. Long tables scroll inside a bounded viewport with sticky headings.
+
+### Component behavior
+
+- **Overview:** Stakeholders receive decision charts, concise KPIs, findings, and reports; duplicate trend/category panels and exploratory tables are omitted. Analysts receive the full exploratory workspace. Admins receive governance charts and business summaries; role monitoring selects the corresponding chart set.
+- **RoleCommandCenter:** existing real-data actions in a vertical action stack beside a concise role introduction; stacks to one column below 1100px.
+- **ReportsView:** `expandedReport` selects one brief at a time. The same report card grows using `grid-template-rows`, preserving source, evidence, title, and download controls. The reader renders the server's Markdown as plain text in a wrapping `pre`; it does not inject HTML. Closed reader content is inert. Search/author/date filters and download behavior remain intact.
+- **ThemeToggle:** two permanently mounted icons crossfade opacity, blur, and scale over 180ms. Accessible button naming reflects the target theme.
+- **useWorkspaceMotion:** one workspace-level effect delegates press feedback and edge scrolling, observes existing dialogs, traps Tab, restores opener focus, marks the background inert, and locks background scroll. Listeners and observation are removed on unmount.
+- **LoadingWorkspace / refresh-feedback:** initial loading retains skeletons; subsequent refreshes retain existing content and expose a live status. Existing mutation spinners, API error handling, and optimistic profile rollback remain active.
+
+## Implementation of the ten principles
+
+| Principle | Implementation |
+| --- | --- |
+| 1. Pulse to Confirm | 180ms delegated button pulse; 280ms save, notification, and refresh confirmation feedback. Success messages remain tied to existing state/API outcomes. |
+| 2. Expand the Same Element | Report cards expand inline into readable briefs over 320ms. No route or overlay replaces the selected card. |
+| 3. Crossfade Icon with Blur | Theme icons remain mounted and transition opacity, `filter: blur(3px)`, and scale in 180ms. |
+| 4. Rubber-Band Past the Edge | Scrollable tables, sidebar, and messages retain native scrolling and overscroll containment. Passive wheel/touch listeners add a capped 10px elastic return at a real edge. No animation is queued while one is active; reduced motion skips it. |
+| 5. Reveal with Masks | KPI, chart, command, and dialog entrances use a 280ms `clip-path` inset reveal with a small translation. |
+| 6. Stage the Focus | Role introductions precede action stacks; card entrances stagger by 35/70ms; dialogs dim/blur the background, contain keyboard focus, and restore focus on close. |
+| 7. Frequency of Use | Three role-specific destinations stay visible; remaining permitted tools use progressive disclosure. |
+| 8. Fitts's Law | Common controls use 44px minimum targets; primary role actions span the command stack. |
+| 9. Hick's Law | Three primary destinations, contextual secondary navigation, one expanded report at a time, and existing grouped filters. |
+| 10. Doherty Threshold | Immediate React state and press feedback; 160–320ms motion, charts capped at 280ms, welcome handoff capped at 240ms, nonblocking skeleton/refresh states. Network completion time is not guaranteed to be below 400ms. |
+
+All added CSS and JavaScript motion respects `prefers-reduced-motion`. Elastic feedback does not prevent default input or replace native scrolling. There is no new carousel in the authenticated workspace.
+
+## Files and checks
+
+Changed: `frontend/src/main.tsx`, `frontend/src/styles.css`, `package.json`, `README.md`, `docs/PROGRESS.md`. Added: `frontend/src/workspaceModel.ts`, `frontend/src/workspaceMotion.ts`, `frontend/tests/workspaceModel.test.mjs`, `frontend/tests/workspace.browser.mjs`, and this document.
+
+- `npm run check`: backend syntax and strict frontend TypeScript.
+- `npm test`: production build; profile, authorship/role-priority, avatar, ingestion, and API regression suites.
+- Optional actual-browser check after build: set `CHROME_PATH` to a Chromium executable and run `node frontend/tests/workspace.browser.mjs`. It starts an isolated in-memory API on 3682 and a headless browser debugger on 9382, creates test-only role accounts/data, and checks navigation, 1440/820/390/320px overflow, report expansion, dialog keyboard behavior, dark mode, and reduced motion. Screenshots and the temporary browser profile remain in the printed OS temp directory; no production service is used.
+
+There is no configured lint command. TypeScript and syntax checks do not substitute for a full accessibility audit, performance trace, or human visual review. See `PROGRESS.md` for actual execution results and remaining validation gaps.

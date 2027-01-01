@@ -1,0 +1,188 @@
+// Optional integration check: CHROME_PATH must point to a Chromium executable.
+// Uses the browser's debugging protocol, with no additional test dependency.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const chromePath = process.env.CHROME_PATH;
+if (!chromePath) throw new Error("Set CHROME_PATH to a Chrome/Chromium executable; run npm run build first.");
+const base = "http://127.0.0.1:3682";
+const debugging = "http://127.0.0.1:9382";
+const artifacts = mkdtempSync(path.join(tmpdir(), "atlasiq-workspace-browser-"));
+const api = spawn(process.execPath, ["backend/server.mjs"], {
+  env: { ...process.env, PORT: "3682", HOST: "127.0.0.1", SESSION_SECRET: "browser-test-session-only", SUPABASE_URL: "", SUPABASE_SERVICE_ROLE_KEY: "", GEMINI_API_KEY: "" }, stdio: "pipe",
+});
+const chrome = spawn(chromePath, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=9382", `--user-data-dir=${path.join(artifacts, "profile")}`, "about:blank"], { stdio: "pipe", windowsHide: true });
+let chromeErrors = "";
+chrome.stderr.on("data", (chunk) => { chromeErrors += chunk; });
+chrome.on("error", (error) => { chromeErrors += error.message; });
+let socket;
+let sequence = 0;
+const pending = new Map();
+const exceptions = [];
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function ready(url) {
+  for (let i = 0; i < 100; i++) {
+    try { const response = await fetch(url); if (response.ok) return response; } catch { /* Retry local startup only. */ }
+    await delay(100);
+  }
+  throw new Error(`Local test process did not start: ${url}\n${chromeErrors}`);
+}
+function send(method, params = {}) {
+  const id = ++sequence;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)); }, 10000);
+    pending.set(id, { resolve, reject, timer });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const response = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (response.exceptionDetails) throw new Error(response.exceptionDetails.text + JSON.stringify(response.exceptionDetails.exception));
+  return response.result.value;
+}
+async function until(expression) {
+  for (let i = 0; i < 100; i++) { if (await evaluate(expression)) return; await delay(100); }
+  throw new Error(`Browser condition timed out: ${expression}`);
+}
+async function request(endpoint, body, cookie) {
+  const response = await fetch(base + endpoint, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ", ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
+  const json = await response.json();
+  assert.ok(response.ok, JSON.stringify(json));
+  return { json, cookie: (response.headers.get("set-cookie") ?? "").split(";")[0] };
+}
+async function session(cookie, route = "overview") {
+  const separator = cookie.indexOf("=");
+  await send("Network.setCookie", { name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: base, httpOnly: true, sameSite: "Strict" });
+  const search = `?browser-session=${++sequence}`;
+  await send("Page.navigate", { url: `${base}/${search}#${route}` });
+  const selector = route === "reports" ? ".report-library" : ".role-command-center";
+  await until(`location.search === ${JSON.stringify(search)} && Boolean(document.querySelector(${JSON.stringify(selector)})) && !document.querySelector(".loading-workspace")`);
+}
+async function screenshot(name) {
+  await delay(350);
+  const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+  writeFileSync(path.join(artifacts, `${name}.png`), Buffer.from(data, "base64"));
+}
+
+try {
+  await ready(base + "/health");
+  const targets = await (await ready(debugging + "/json/list")).json();
+  socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.addEventListener("open", resolve, { once: true }); socket.addEventListener("error", reject, { once: true }); });
+  socket.addEventListener("message", ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.method === "Runtime.exceptionThrown") exceptions.push(message.params.exceptionDetails);
+    const waiter = pending.get(message.id);
+    if (!waiter) return;
+    pending.delete(message.id); clearTimeout(waiter.timer);
+    if (message.error) waiter.reject(new Error(JSON.stringify(message.error))); else waiter.resolve(message.result);
+  });
+  await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  const admin = await request("/api/auth/register", { name: "Browser Reviewer", email: "reviewer@browser.test", password: "BrowserTest123!", workspace_name: "Browser test workspace" });
+  await session(admin.cookie);
+  if (await evaluate('document.documentElement.dataset.theme === "dark"')) await evaluate('document.querySelector(".theme-toggle").click()');
+  assert.match(await evaluate('document.querySelector(".dashboard-empty").textContent'), /No data/);
+  await screenshot("admin-empty");
+  const data = await request("/api/datasets/upload", { filename: "browser-check.csv", content: "id,category,revenue,order_date\n1,Research,100,2026-01-01\n2,Services,200,2026-02-01\n3,Research,150,2026-03-01\n" }, admin.cookie);
+  await request("/api/reports/generate", { dataset_id: data.json.dataset.id }, admin.cookie);
+  await session(admin.cookie);
+  await evaluate('document.querySelector("[aria-label=\'Collapse sidebar\']").click()');
+  await until('document.querySelector(".app-frame").dataset.sidebarCollapsed === "true"');
+  await evaluate('document.querySelector("[aria-label=\'Expand sidebar\']").click()');
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", modifiers: 2 });
+  await until('document.activeElement?.getAttribute("aria-label") === "Filter workspace views"');
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", modifiers: 2 });
+  await send("Input.insertText", { text: "audit" });
+  await until('document.querySelector(".palette-results button")?.textContent === "Audit trail"');
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await until('!document.querySelector(".command-palette") && location.hash === "#audit"');
+  console.log("PASS collapsible sidebar and keyboard command palette");
+  const roles = { admin: admin.cookie };
+  for (const role of ["analyst", "stakeholder"]) {
+    const invitation = await request("/api/admin/invitations", { email: `${role}@browser.test`, role }, admin.cookie);
+    roles[role] = (await request("/api/auth/invitations/accept", { token: invitation.json.invitation.token, name: `Browser ${role}`, password: "BrowserTest123!" })).cookie;
+  }
+  for (const [role, cookie] of Object.entries(roles)) {
+    await session(cookie);
+    assert.equal(await evaluate('document.querySelector(".app-frame").dataset.role'), role);
+    const expected = { admin: ["Overview", "Team & access", "Audit trail"], analyst: ["Overview", "Data catalog", "Query studio"], stakeholder: ["Overview", "Shared reports", "Ask AtlasIQ"] }[role];
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav[aria-label="Workspace navigation"] button')].map(node => node.textContent)`), expected);
+    for (const width of [1440, 820, 390, 320]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+      await delay(100);
+      assert.ok(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), `${role}: overflow at ${width}: ${await evaluate('JSON.stringify([...document.querySelectorAll("body *")].filter(node => node.getBoundingClientRect().right > innerWidth + 1).slice(0, 12).map(node => ({ class: node.className, right: node.getBoundingClientRect().right })))')}`);
+      assert.equal(await evaluate('getComputedStyle(document.querySelector(".theme-icons")).display'), "grid", `Theme icon visible at ${width}`);
+      if (width === 390 || width === 1440) await screenshot(`${role}-${width}`);
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await session(cookie, "reports");
+    await evaluate('[...document.querySelectorAll("button")].find(node => node.textContent.includes("Read brief")).click()');
+    await until('Boolean(document.querySelector(".report-card.is-expanded"))');
+    assert.ok(await evaluate('document.querySelector(".report-reading pre").textContent.length > 0'));
+    const routeBeforeSkip = await evaluate("location.hash");
+    await evaluate('document.querySelector(".skip-link").click()');
+    assert.equal(await evaluate("location.hash"), routeBeforeSkip);
+    assert.equal(await evaluate("document.activeElement.id"), "workspace-content");
+    await screenshot(`${role}-report`);
+    console.log(`PASS ${role}: primary navigation, 1440/820/390/320 layouts, report expansion`);
+  }
+  await session(admin.cookie);
+  await evaluate('[...document.querySelectorAll("button")].find(node => node.textContent.includes("Data catalog")).click()');
+  await until('Boolean(document.querySelector(\'button[aria-label="Inspect browser-check.csv"]\'))');
+  await evaluate('document.querySelector(\'button[aria-label="Inspect browser-check.csv"]\').click()');
+  await until('Boolean(document.querySelector(".analysis-mode-switch"))');
+  await until('Boolean(document.querySelector(".analysis-recommendations li button"))');
+  assert.ok(await evaluate('document.querySelectorAll(".analysis-why").length > 0'));
+  await evaluate('document.querySelector(".analysis-recommendations li button").click()');
+  await evaluate('document.querySelectorAll(".analysis-mode-switch button")[1].click()');
+  await until('[...document.querySelectorAll(".analysis-panel h3")].some(node => node.textContent === "Analyst chart builder")');
+  await evaluate('[...document.querySelectorAll(".analysis-panel")].find(panel => panel.querySelector("h3")?.textContent === "Analyst chart builder").querySelector("button").click()');
+  await until('[...document.querySelectorAll(".analysis-panel h3")].some(node => node.textContent === "SUM revenue by category")');
+  await evaluate('[...document.querySelectorAll(".analysis-panel button")].find(node => node.textContent === "Pin to Final Report").click()');
+  await evaluate('[...document.querySelectorAll(".analysis-panel button")].find(node => node.textContent.includes("Final Report (2)")).click()');
+  await until('Boolean(document.querySelector(".analysis-final-report"))');
+  assert.ok(await evaluate('[...document.querySelectorAll(".analysis-final-report .analysis-panel h3")].some(node => node.textContent === "SUM revenue by category")'));
+  assert.equal(await evaluate('document.querySelectorAll(".analysis-final-report .analysis-panel").length'), 2);
+  await evaluate('document.querySelectorAll(".analysis-mode-switch button")[2].click()');
+  assert.equal(await evaluate('document.querySelector(".analysis-mode-switch button[aria-pressed=true]").textContent'), "Hybrid (AI + Manual Overrides)");
+  await evaluate('document.querySelectorAll(".analysis-mode-switch button")[0].click()');
+  await evaluate('document.querySelectorAll(".analysis-mode-switch button")[1].click()');
+  assert.equal(await evaluate('document.querySelectorAll(".analysis-final-report .analysis-panel").length'), 2);
+  console.log("PASS analytics mode switching, custom chart calculation, pinning and final report state");
+  await session(admin.cookie);
+  await send("Network.emulateNetworkConditions", { offline: false, latency: 500, downloadThroughput: -1, uploadThroughput: -1 });
+  await send("Page.reload");
+  await until('Boolean(document.querySelector(".loading-workspace"))');
+  await until('Boolean(document.querySelector(".role-command-center")) && !document.querySelector(".loading-workspace")');
+  await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await send("Network.setBlockedURLs", { urls: ["*/api/insights/role-view*"] });
+  await send("Page.reload");
+  await until('Boolean(document.querySelector(".global-error"))');
+  await send("Network.setBlockedURLs", { urls: [] });
+  await session(admin.cookie);
+  await evaluate('[...document.querySelectorAll("nav button")].find(node => node.textContent.includes("Team & access")).click()');
+  await until('Boolean([...document.querySelectorAll("button")].find(node => node.textContent.includes("Invite teammate")))');
+  await evaluate('[...document.querySelectorAll("button")].find(node => node.textContent.includes("Invite teammate")).click()');
+  await until('Boolean(document.querySelector("[role=dialog]"))');
+  assert.ok(await evaluate('document.querySelector("[role=dialog]").contains(document.activeElement)'));
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", modifiers: 8 });
+  assert.ok(await evaluate('document.querySelector("[role=dialog]").contains(document.activeElement)'));
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await until('!document.querySelector("[role=dialog]")');
+  assert.match(await evaluate('document.activeElement.textContent'), /Invite teammate/);
+  await evaluate('document.querySelector(".theme-toggle").click()');
+  await until('document.documentElement.dataset.theme === "dark"');
+  await screenshot("admin-dark");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  assert.ok(await evaluate('parseFloat(getComputedStyle(document.querySelector(".role-summary-card")).animationDuration) <= .01'));
+  assert.equal(exceptions.length, 0, JSON.stringify(exceptions));
+  console.log(`PASS loading/error states, dialog focus/Tab/Escape/restore, dark theme, reduced motion, no uncaught browser exceptions. Screenshots: ${artifacts}`);
+} finally {
+  socket?.close();
+  for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error("Browser test ended")); }
+  chrome.kill(); api.kill();
+}

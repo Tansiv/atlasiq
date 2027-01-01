@@ -85,11 +85,15 @@ export function checkCsrf(req) {
 }
 
 const attempts = new Map();
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, attempt] of attempts) if (attempt.expiresAt <= now) attempts.delete(key);
+}, 60_000).unref();
 export function checkRateLimit(key, max = 15, windowMs = 15 * 60 * 1000) {
   const now = Date.now();
-  const list = (attempts.get(key) ?? []).filter((t) => now - t < windowMs);
+  const list = (attempts.get(key)?.times ?? []).filter((t) => now - t < windowMs);
   if (list.length >= max) return false;
   list.push(now);
-  attempts.set(key, list);
+  attempts.set(key, { times: list, expiresAt: now + windowMs });
   return true;
 }

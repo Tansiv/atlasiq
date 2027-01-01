@@ -321,7 +321,8 @@ export function detectOutliers(rows, columnName) {
 export function combineDatasets(left, right, mode, leftKey, rightKey) {
   if (mode === "union") {
     const outCols = [...new Set([...left.columns, ...right.columns])];
-    const outRows = [...left.rows, ...right.rows].slice(0, 25000).map((r) => {
+    if (left.rows.length + right.rows.length > 25_000) throw { status: 413, code: "COMBINE_ROW_LIMIT", message: "Combined datasets are limited to 25,000 rows." };
+    const outRows = [...left.rows, ...right.rows].map((r) => {
       const obj = Object.create(null);
       for (const c of outCols) obj[c] = r[c] ?? null;
       return obj;
@@ -337,20 +338,29 @@ export function combineDatasets(left, right, mode, leftKey, rightKey) {
   const rIndex = new Map();
   for (const r of right.rows) {
     const k = String(r[rightKey] ?? "").trim().toLowerCase();
-    if (k && !rIndex.has(k)) rIndex.set(k, r);
+    if (!k) continue;
+    if (!rIndex.has(k)) rIndex.set(k, []);
+    rIndex.get(k).push(r);
   }
   const rightSrc = right.columns.filter((c) => c !== rightKey);
-  const rightOut = rightSrc.map((c) => (left.columns.includes(c) ? `right_${c}` : c));
+  const usedColumns = new Set(left.columns);
+  const rightOut = rightSrc.map((column) => {
+    let name = column;
+    while (usedColumns.has(name)) name = `right_${name}`;
+    usedColumns.add(name);
+    return name;
+  });
   const outCols = [...left.columns, ...rightOut];
   const outRows = [];
   for (const lr of left.rows) {
     const k = String(lr[leftKey] ?? "").trim().toLowerCase();
-    const rr = k ? rIndex.get(k) : null;
-    if (!rr && mode === "inner") continue;
-    const merged = { ...lr };
-    for (let i = 0; i < rightSrc.length; i++) merged[rightOut[i]] = rr ? rr[rightSrc[i]] ?? null : null;
-    outRows.push(merged);
-    if (outRows.length >= 25000) break;
+    const matches = rIndex.get(k) ?? (mode === "left" ? [null] : []);
+    for (const rr of matches) {
+      if (outRows.length === 25_000) throw { status: 413, code: "COMBINE_ROW_LIMIT", message: "Combined datasets are limited to 25,000 rows." };
+      const merged = Object.assign(Object.create(null), lr);
+      for (let i = 0; i < rightSrc.length; i++) merged[rightOut[i]] = rr?.[rightSrc[i]] ?? null;
+      outRows.push(merged);
+    }
   }
   return { columns: outCols, rows: outRows };
 }

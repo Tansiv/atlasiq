@@ -2,6 +2,8 @@
 
 Audit date: 2026-12-31
 
+This document records the Phase 0 baseline. See [current progress](PROGRESS.md) for later fixes and capabilities.
+
 Scope: Phase 0 review only. No feature code was changed during this audit. The repository already contains working role-aware analytics features and a prior UI/RBAC upgrade. This document records the current state against the corporate production requirements.
 
 ## Stack and architecture

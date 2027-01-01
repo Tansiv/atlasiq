@@ -117,8 +117,8 @@ export function executeSafeSql(rawSql, datasetMap) {
     if (nums.length === 0) return null;
     if (expr.agg === "SUM") return Math.round(nums.reduce((a, b) => a + b, 0) * 100) / 100;
     if (expr.agg === "AVG") return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100;
-    if (expr.agg === "MIN") return Math.round(Math.min(...nums) * 100) / 100;
-    if (expr.agg === "MAX") return Math.round(Math.max(...nums) * 100) / 100;
+    if (expr.agg === "MIN") return Math.round(nums.reduce((min, value) => Math.min(min, value), Infinity) * 100) / 100;
+    if (expr.agg === "MAX") return Math.round(nums.reduce((max, value) => Math.max(max, value), -Infinity) * 100) / 100;
     return null;
   };
 
@@ -127,7 +127,7 @@ export function executeSafeSql(rawSql, datasetMap) {
     const groups = new Map();
     if (groupCols.length > 0) {
       for (const r of rows) {
-        const key = groupCols.map((c) => String(r[c] ?? "(null)")).join("\x1f");
+        const key = JSON.stringify(groupCols.map((c) => r[c] ?? null));
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(r);
       }
@@ -167,7 +167,7 @@ export function executeSafeSql(rawSql, datasetMap) {
     });
   }
 
-  const limit = Math.min(Math.max(1, Number(limitRaw ?? 100)), CONFIG.MAX_SQL_LIMIT);
+  const limit = Math.min(Number(limitRaw ?? 100), CONFIG.MAX_SQL_LIMIT);
   const truncated = output.length > limit;
   output = output.slice(0, limit);
   const elapsedMs = Math.round((performance.now() - start) * 100) / 100;

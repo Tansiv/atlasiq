@@ -40,8 +40,8 @@ export function generateRoleInsights({ role, dataset, allDatasets, users, auditE
   const histogramValues = numCol ? dataset.rows.map((row) => parseNumeric(row[numCol.name])).filter((value) => value !== null) : [];
   const histogram = [];
   if (histogramValues.length) {
-    const min = Math.min(...histogramValues);
-    const max = Math.max(...histogramValues);
+    const min = histogramValues.reduce((min, value) => Math.min(min, value), Infinity);
+    const max = histogramValues.reduce((max, value) => Math.max(max, value), -Infinity);
     const binCount = Math.min(8, Math.max(1, new Set(histogramValues).size));
     const step = max === min ? 1 : (max - min) / binCount;
     for (let bin = 0; bin < binCount; bin++) {

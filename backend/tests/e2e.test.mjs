@@ -195,6 +195,7 @@ try {
     });
     assert.equal(login.status, 200);
     assert.equal(login.json.user.id, adminUserId);
+    const otherSession = cookieOf(login);
 
     const profileUpdate = await req("/api/auth/profile", {
       method: "PATCH",
@@ -215,9 +216,29 @@ try {
     });
     assert.equal(passwordUpdate.status, 200);
     assert.equal((await req("/api/auth/login", { method: "POST", body: { email: "owner@northstar.test", password: "WorkspaceSecure123!" } })).status, 401);
+    assert.equal((await req("/api/auth/me", { cookie: otherSession })).status, 401);
     const updatedLogin = await req("/api/auth/login", { method: "POST", body: { email: "owner@northstar.test", password: "WorkspaceSecure456!" } });
     assert.equal(updatedLogin.status, 200);
     adminCookie = cookieOf(updatedLogin);
+  });
+
+  await test("Rejects invalid request bodies, assignment dates, and unavailable report sources", async () => {
+    assert.equal((await req("/api/auth/login", { method: "POST", body: null })).status, 400);
+    assert.equal((await req("/api/reports/generate", { method: "POST", cookie: adminCookie, body: { dataset_id: "missing" } })).status, 404);
+    assert.equal((await req("/api/datasets/upload", { method: "POST", cookie: adminCookie, body: {
+      filename: "invalid.csv", content: "value\n10\n", type_overrides: { value: "invalid" },
+    } })).status, 400);
+    const invitation = await req("/api/admin/invitations", { method: "POST", cookie: adminCookie, body: { email: "assignment@northstar.test", role: "analyst" } });
+    const assignee = await req("/api/auth/invitations/accept", { method: "POST", body: {
+      token: invitation.json.invitation.token, name: "Assignment Analyst", password: "AssignmentTest123!",
+    } });
+    const assignment = { assignee_id: assignee.json.user.id, title: "Review", due_date: "2027-02-30" };
+    assert.equal((await req("/api/assignments", { method: "POST", cookie: adminCookie, body: assignment })).status, 400);
+    const created = await req("/api/assignments", { method: "POST", cookie: adminCookie, body: { ...assignment, due_date: "2027-02-28" } });
+    assert.equal(created.status, 201);
+    assert.equal((await req(`/api/admin/users/${assignment.assignee_id}/role`, { method: "PATCH", cookie: adminCookie, body: { role: "stakeholder" } })).status, 200);
+    assert.deepEqual((await req("/api/assignments", { cookie: cookieOf(assignee) })).json.assignments, []);
+    assert.equal((await req(`/api/assignments/${created.json.assignment.id}`, { method: "PATCH", cookie: cookieOf(assignee), body: { status: "in_progress" } })).status, 404);
   });
 
   await test("Profile avatars validate, persist, replace, and remove atomically", async () => {
@@ -342,6 +363,15 @@ try {
     assert.equal(csv.status, 201);
     assert.equal(json.status, 201);
     ledgerDatasetId = csv.json.dataset.id;
+    const analysis = await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', cookie: adminCookie, body: { metric: 'revenue', filters: { category: 'Services' } } });
+    assert.equal(analysis.status, 200);
+    assert.equal(analysis.json.analysis.rowCount, 2);
+    assert.equal(analysis.json.analysis.stats.sum, 250);
+    const chart = await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', cookie: adminCookie, body: { metric: 'revenue', filters: { category: 'Services' }, builder: { type: 'bar', x: 'category', y: 'revenue', aggregation: 'AVG' } } });
+    assert.equal(chart.status, 200);
+    assert.deepEqual(chart.json.analysis.customChart.data, [{ label: 'Services', value: 125, count: 2 }]);
+    assert.equal((await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', cookie: adminCookie, body: { metric: 'unknown' } })).status, 400);
+    assert.equal((await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', body: {} })).status, 401);
     const analystMonitor = await req(`/api/insights/role-view?dataset_id=${encodeURIComponent(ledgerDatasetId)}&view_as=analyst`, { cookie: adminCookie });
     assert.equal(analystMonitor.status, 200);
     assert.equal(analystMonitor.json.role, "analyst");
@@ -479,6 +509,7 @@ try {
     assert.equal(reports.json.reports.length, 1);
     assert.equal((await req("/api/datasets", { cookie: stakeholderCookie })).status, 403);
     assert.equal((await req(`/api/datasets/${ledgerDatasetId}`, { cookie: stakeholderCookie })).status, 403);
+    assert.equal((await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', cookie: stakeholderCookie, body: {} })).status, 403);
     assert.equal((await req("/api/query/sql", { method: "POST", cookie: stakeholderCookie, body: { sql: "SELECT * FROM ledger" } })).status, 403);
     const answer = await req("/api/assistant/ask", {
       method: "POST",
@@ -519,6 +550,7 @@ try {
     });
     assert.equal(otherWorkspace.status, 201);
     const otherCookie = cookieOf(otherWorkspace);
+    assert.equal((await req(`/api/datasets/${ledgerDatasetId}/analysis`, { method: 'POST', cookie: otherCookie, body: {} })).status, 404);
     assert.deepEqual((await req("/api/knowledge", { cookie: otherCookie })).json.documents, []);
     assert.equal((await req(`/api/knowledge/${document.json.document.id}`, { method: "DELETE", cookie: otherCookie })).status, 404);
 

@@ -2,6 +2,29 @@
 
 ## Done
 
+- Added workspace navigation and feedback motion, including a keyboard command palette, collapsible sidebar, inspection drawer, animated catalog sorting, chart feedback, and stacked notifications. Assistant replies reveal after the existing API response arrives.
+
+- Adapted the supplied dashboard reference into AtlasIQ?s workspace chrome and Overview. Existing role actions sit above the analytics, with an assistant and recent reports rail on desktop and a stacked layout on smaller screens.
+
+- Added per-user saved analysis settings for each dataset. Loading detects stale dataset revisions. Settings persist when Supabase snapshot storage is configured. Pinned charts still stay within the open analysis session.
+
+- Audit retention now keeps up to 300 events per workspace and the API supports cursor pagination. Retention uses the configured snapshot store.
+- Added a configurable workspace dataset quota covering active and trashed rows. Added a scored local RAG ranking fixture for top result, abstention, workspace isolation, and embedding model compatibility.
+
+- Added assignment creation in Team & access and assignment status controls for Analysts on Overview.
+- Addressed snapshot recovery and acknowledgement, assignment role checks, password session revocation, analytics correctness, Excel formula filtering, and dataset provenance. Added storage readiness and bounded AI operation deadlines.
+
+- Redesigned the shared workspace surfaces, typography, touch targets, responsive header, scrollable tables, and light/dark tokens.
+- Added role-prioritized primary navigation with progressive disclosure for remaining permitted tools; server portal/capability filtering remains authoritative.
+- Added inline report reading with same-card expansion, inert collapsed content, and preserved downloads.
+- Wired press/save/refresh pulses, theme icon blur crossfades, mask reveals, staggered entrances, passive wheel/touch elastic edge feedback, and reduced-motion overrides.
+- Added shared dialog focus containment, background inertness, Escape compatibility, focus restoration, and a skip link.
+- Corrected the Admin report-authorship chart to count actual reports; added role-priority/authorship regression coverage.
+- Added `docs/FRONTEND_DESIGN.md` with component contracts, tokens, ten-principle implementation mapping, changed files, and browser test instructions; linked it from README.
+- Strict checks, production build, profile/avatar regressions, all 17 ingestion formats, and all 13 API E2E tests passed during the redesign. No lint script is configured.
+- Chromium verified role navigation, report expansion, and no page overflow for Admin, Analyst, and Stakeholder at 1440/820/390/320px; verified initial empty state, delayed loading, API failure display, dialog focus/Tab/Escape/restore, dark theme, reduced-motion CSS, and no uncaught browser exceptions. Tablet header/control overflow and the compact theme icon were corrected during review.
+- Stakeholder briefings now omit duplicate analytics/EDA panels; Analyst exploratory tables remain available. Added route-preserving skip navigation and hid closed mobile navigation from keyboard focus.
+
 - Added routed Privacy, Terms, Cookie, and Legal Notice pages with global footer links and explicit placeholders.
 - Added unchecked required consent language to account, profile, invitation, workspace knowledge, and assistant data-capturing forms.
 - Added Escape-key handling for main-shell and team modal surfaces and descriptive focus states.
@@ -28,11 +51,18 @@
 - Added E2E coverage for avatar set/replace/remove, invalid and oversized avatars, all-or-nothing rejection, and exact audit-event counts.
 - Added role-specific assistant prompts, evidence summaries, and suggestion copy for Admins, Analysts, and Stakeholders. The customization reuses the existing provider call path, and explicitly requested unavailable datasets now fail instead of silently switching context.
 - Avatars are stored as compressed JPEG data URLs in the existing JSON user object; the client resizes to 256×256 and the server caps decoded input at 512 KB.
+- Added an analytics mode switch for AI Recommended, Analyst Custom, and Hybrid views without resetting mappings, filters, or chart configuration when switching modes.
+- Added deterministic, signal-ranked recommendations and rationale badges; manual chart aggregation (SUM, AVG, MEDIAN, COUNT, P90, and timestamp-based YoY %), category filters, scatter charts, selectable Welch-test groups, outlier/contribution diagnostics, and pinned chart snapshots in JSON/CSV Final Report exports.
+- Added entity-keyed cohort-retention matrices over distinct cohort/activity timestamp fields; the API returns only monthly entity counts and rates.
+- Added regression cases for ranked recommendations, custom chart aggregations, invalid field/aggregation and cohort mappings, selectable test groups, and API chart aggregation responses.
+- Chromium verified mode switching, chart calculation, and pinned-report state retention across mode changes within the open analysis session.
 
 ## In progress
 
+
 - P0.2 deployment and production configuration hardening.
 - P1.3 complete saved analysis and report lifecycle.
+- Dual-mode analytics follow-up: persistent saved-report storage remains outstanding.
 
 ## Next
 
@@ -43,5 +73,6 @@
 
 - The configured Supabase endpoint was unreachable in the audit environment. Local `PERSISTENCE_REQUIRED=false` mode now starts with `/health` reporting degraded persistence.
 - The current system uses process-local sessions and a single JSON snapshot for optional persistence.
-- Browser-level visual regression coverage is still manual. Automated build, type, ingestion, API, profile endpoint, and validation tests pass.
+- Pinned custom charts are session-local snapshots; reopening the analysis view clears them. Saved-report persistence is not yet implemented.
+- Optional Chromium browser regression coverage is available in `frontend/tests/workspace.browser.mjs`; it requires `CHROME_PATH` and may need execution outside the Windows sandbox because Chromium GPU subprocess startup is denied there. Physical-device touch/screen-reader testing and production performance traces remain outstanding. Local feedback is immediate, but network completion under 400ms is not guaranteed.
 - Avatar data URLs grow the JSON snapshot; the 256px client resize and 512 KB server cap keep this bounded. Large-scale or many-avatar deployments should move to dedicated object storage.

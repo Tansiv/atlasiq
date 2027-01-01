@@ -19,10 +19,10 @@ export function chunkText(input) {
   return chunks;
 }
 
-async function geminiRequest(model, body) {
+async function geminiRequest(model, body, signal) {
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:embedContent`, {
     method: "POST",
-    signal: AbortSignal.timeout(CONFIG.AI_TIMEOUT_MS),
+    signal,
     headers: { "Content-Type": "application/json", "x-goog-api-key": CONFIG.GEMINI_API_KEY },
     body: JSON.stringify(body),
   });
@@ -35,13 +35,13 @@ async function geminiRequest(model, body) {
   return vector;
 }
 
-export async function embedText(text, taskType) {
+export async function embedText(text, taskType, signal = AbortSignal.timeout(CONFIG.AI_TIMEOUT_MS)) {
   if (!CONFIG.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is required for live RAG embeddings.");
   return geminiRequest(CONFIG.GEMINI_EMBEDDING_MODEL, {
     model: `models/${CONFIG.GEMINI_EMBEDDING_MODEL}`,
     content: { parts: [{ text: normalized(text).slice(0, MAX_CHUNK_CHARS) }] },
     taskType,
-  });
+  }, signal);
 }
 
 export function makeKnowledgeDocument({ workspaceId, ownerId, title, source, chunks }) {
@@ -58,10 +58,11 @@ export function makeKnowledgeDocument({ workspaceId, ownerId, title, source, chu
 
 export async function indexDocument(document) {
   const chunks = [];
+  const deadline = AbortSignal.timeout(CONFIG.AI_TIMEOUT_MS);
   for (const chunk of document.chunks) {
-    chunks.push({ ...chunk, embedding: await embedText(chunk.text, "RETRIEVAL_DOCUMENT") });
+    chunks.push({ ...chunk, embedding: await embedText(chunk.text, "RETRIEVAL_DOCUMENT", deadline) });
   }
-  return { ...document, chunks };
+  return { ...document, embedding_model: CONFIG.GEMINI_EMBEDDING_MODEL, chunks };
 }
 
 export function cosineSimilarity(left, right) {
@@ -80,8 +81,13 @@ export function cosineSimilarity(left, right) {
 
 export async function retrieveKnowledge(documents, workspaceId, query, limit = 5) {
   const vector = await embedText(query, "RETRIEVAL_QUERY");
+  return rankKnowledge(documents, workspaceId, vector, limit);
+}
+
+export function rankKnowledge(documents, workspaceId, vector, limit = 5) {
   return documents
-    .filter((document) => document.workspace_id === workspaceId)
+    .filter((document) => document.workspace_id === workspaceId &&
+      (!document.embedding_model || document.embedding_model === CONFIG.GEMINI_EMBEDDING_MODEL))
     .flatMap((document) => document.chunks.map((chunk) => ({
       document_id: document.id,
       title: document.title,

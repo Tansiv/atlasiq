@@ -1,0 +1,153 @@
+﻿/* Workspace chrome and overview layout, adapted from the supplied dashboard. */
+html[data-theme="dark"] .app-frame {
+  color-scheme: dark;
+  --canvas: #1b2228;
+  --paper: #242d35;
+  --ink: #f3f6f7;
+  --muted: #b0bec8;
+  --subtle: #9aadb9;
+  --line: #3a4853;
+  --accent: #78d7cf;
+  --accent-soft: #283d41;
+  --accent-strong: #ff803d;
+  --chart-primary: #ff803d;
+  --chart-grid: #37444e;
+  --chart-tick: #abbac5;
+  --chart-hover: #303d47;
+}
+
+.app-frame { background: var(--canvas); }
+.app-frame .topbar { background: var(--paper); }
+.app-frame .main-shell { background: var(--canvas); }
+html[data-theme="dark"] .app-frame .button-dark { background: #ff803d; color: #201409; }
+html[data-theme="dark"] .app-frame .button-dark:hover:not(:disabled) { background: #ffa06b; }
+html[data-theme="dark"] .app-frame .main-nav button.active {
+  background: #303a43;
+  border-color: var(--line);
+  box-shadow: inset 3px 0 #ff803d;
+  color: var(--ink);
+}
+html[data-theme="dark"] .app-frame .main-nav button.active svg { color: #ff9a61; }
+html[data-theme="dark"] .app-frame .top-avatar { background: #f1d881; color: #29200f; }
+html[data-theme="dark"] .app-frame .topbar-search { background: var(--canvas); color: var(--muted); }
+html[data-theme="dark"] .app-frame .metric-card { background: var(--paper); }
+html[data-theme="dark"] .workspace-overview .role-action-icon { color: var(--accent); }
+html[data-theme="dark"] .workspace-overview .role-action-card:nth-child(2) .role-action-icon { color: #c3b3ef; }
+html[data-theme="dark"] .workspace-overview .role-action-card:nth-child(3) .role-action-icon { color: #ff9a61; }
+
+.overview-columns { display: grid; gap: 22px; align-items: start; }
+.overview-primary, .overview-rail { min-width: 0; }
+.overview-rail { display: grid; gap: 14px; }
+.workspace-overview .welcome-row { margin-bottom: 20px; }
+.workspace-overview .welcome-row h1 { font-size: clamp(24px, 2.25vw, 34px); }
+html[data-theme] .workspace-overview .role-command-center {
+  display: block;
+  border: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.workspace-overview .role-command-intro { margin-bottom: 12px; }
+.workspace-overview .role-command-intro h2 { max-width: none; font-size: 16px; }
+.workspace-overview .role-command-intro p:last-child { margin: 4px 0 0; }
+.workspace-overview .role-command-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+html[data-theme] .workspace-overview .role-action-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  min-height: 106px;
+  gap: 8px;
+  padding: 12px;
+  background: var(--paper);
+}
+.workspace-overview .role-action-icon { grid-column: 1 / -1; width: 27px; height: 27px; background: transparent; }
+.workspace-overview .role-action-card > span:nth-child(2) { min-width: 0; }
+.workspace-overview .chart-grid, .workspace-overview .lower-grid { grid-template-columns: minmax(0, 1fr); }
+.workspace-overview .chart-wrap { height: 190px; }
+.overview-assistant { padding: 19px; }
+.overview-assistant-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #c5e6da;
+  color: #14544b;
+  margin-bottom: 12px;
+}
+.overview-assistant h2 { margin: 0; font-size: 17px; }
+.overview-assistant p { margin: 8px 0 16px; color: var(--muted); line-height: 1.6; font-size: 13px; }
+.overview-assistant .button { width: 100%; justify-content: space-between; }
+.overview-rail .reports-card { min-width: 0; padding: 16px; }
+.overview-rail .reports-card .section-heading { flex-wrap: wrap; }
+
+@media (min-width: 1120px) {
+  html[data-theme="dark"] body:has(.app-frame) {
+    background-color: #0e1215;
+    background-image: radial-gradient(circle, transparent 8px, #263039 9px, transparent 10px),
+      radial-gradient(circle, #263039 1px, transparent 2px);
+    background-size: 79px 62px;
+    background-position: 0 0, 39px 31px;
+  }
+  .app-frame {
+    width: min(1320px, calc(100% - 72px));
+    height: calc(100dvh - clamp(32px, 9vh, 90px));
+    min-height: 0;
+    margin: clamp(16px, 4.5vh, 45px) auto;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    box-shadow: 0 24px 80px #0005;
+  }
+  .app-frame .sidebar {
+    position: relative;
+    inset: auto;
+    width: 210px;
+    flex: 0 0 210px;
+    overflow-y: auto;
+    border-radius: 24px 0 0 24px;
+    scrollbar-width: thin;
+  }
+  .app-frame .main-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin-left: 0;
+    border-radius: 0 24px 24px 0;
+  }
+  .app-frame .topbar {
+    position: relative;
+    flex: 0 0 60px;
+    border-radius: 0 24px 0 0;
+    padding-inline: 23px;
+  }
+  .app-frame .content-area {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 26px 23px;
+    scrollbar-width: thin;
+  }
+  .app-frame .legal-footer { flex: 0 0 auto; }
+  .overview-columns { grid-template-columns: minmax(0, 1fr) minmax(215px, 29%); }
+  .workspace-overview .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .workspace-overview .role-command-actions { grid-template-columns: 1fr; }
+  html[data-theme] .workspace-overview .role-action-card {
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    min-height: 64px;
+  }
+  .workspace-overview .role-action-icon { grid-column: auto; }
+}
+
+.app-frame [aria-label="Assignments"] {
+  margin-top: 16px;
+  padding: 18px;
+}
+.app-frame [aria-label="Assignments"] h2 { margin: 0 0 10px; font-size: 18px; }
+.app-frame [aria-label="Assignments"] label { color: var(--ink); }
+.app-frame [aria-label="Assignments"] article { padding-top: 12px; border-top: 1px solid var(--line); }
+html[data-theme="dark"] .app-frame :is(.catalog-controls, .report-controls, .member-controls) {
+  background: var(--canvas);
+}

@@ -33,6 +33,10 @@ The person who registers a workspace becomes its first Admin. Additional users j
 
 Each session receives a server-defined portal contract through `/api/auth/me`. The contract selects the default view, permitted navigation, and role workflow cues. The browser uses that contract for route guards and conditional controls, while every API mutation and read still calls the server capability guard. Admins work from the control center and audit trail, Analysts use the data-quality and query workbench to publish briefs, and Stakeholders receive a reports-and-questions briefing view.
 
+Admins create assignments in Team & access. Analysts can view and update their assigned work on Overview.
+
+Analysts and Admins can save and reload analysis settings from dataset inspection. Settings are private to the user and tied to the dataset revision. They survive restart when Supabase persistence is configured.
+
 ## Architecture
 
 ```text
@@ -74,7 +78,7 @@ Open `http://127.0.0.1:3000`. For frontend hot reload, run `npm run api:dev` and
 
 The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. The check command validates Node syntax and performs the strict frontend TypeScript check.
 
-Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file/request remains capped at 12 MiB, datasets at 300,000 rows and 1,000 columns, and ZIP extraction has expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
+Workspace dataset storage defaults to 128 MiB of serialized rows, including Trash, and can be configured with `MAX_WORKSPACE_DATASET_BYTES`. Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file/request remains capped at 12 MiB, datasets at 300,000 rows and 1,000 columns, and ZIP extraction has expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
 
 ## Environment configuration
 
@@ -105,7 +109,7 @@ To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_st
 - RAG documents are workspace-scoped and can be added or deleted by Admins and Analysts. With Gemini enabled, document chunks are embedded and relevant excerpts are sent with the question; without it, keyword retrieval runs locally. Documents are capped at 100,000 characters.
 - Keep production credentials in the hosting environment or a secret manager. Do not use `VITE_` prefixes for server secrets, commit `.env`, or print secret values in logs.
 
-Before a multi-instance or regulated production deployment, replace the single snapshot store and process-local sessions with a supported concurrent persistence/session architecture, connect the database's tenant authorization model, and review provider/data-retention requirements. Current Supabase snapshot writes can be delayed after a response and assume one API process.
+Before a multi-instance or regulated production deployment, replace the single snapshot store and process-local sessions with a supported concurrent persistence/session architecture, connect the database's tenant authorization model, and review provider/data-retention requirements. Configured snapshot writes complete before the API acknowledges a mutation. A failed initial load in optional persistence mode disables remote writes until restart. If a save fails after a successful load, the API returns 503 and requires a restart to reconcile with durable state. Use /health for liveness and /ready for persistence readiness. The snapshot design requires one API process.
 
 ## Repository map
 
@@ -127,3 +131,9 @@ backend/tests/e2e.test.mjs   API, role, upload, and security end-to-end checks
 supabase/migrations/         Database schema foundations
 deploy/                      Container and Nginx templates
 ```
+
+## Frontend design system
+
+The workspace uses a shared sage-and-ink token system with role identity accents, responsive typography, 44px primary controls, and reduced-motion support. Admin navigation prioritizes access and audit, Analyst navigation prioritizes sources and queries, and Stakeholder navigation prioritizes published reports and questions. Other permitted tools are available under **More workspace tools**. Reports can be read by expanding the original card in place.
+
+See [Frontend design and implementation report](docs/FRONTEND_DESIGN.md) for tokens, component contracts, all ten interaction principles, modified files, and browser-check instructions. Run `npm run check` and `npm test` for strict types, production build, and regressions; this repository has no configured lint script.

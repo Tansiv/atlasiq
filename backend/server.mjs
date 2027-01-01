@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { analyzeDataset } from "./lib/enterpriseAnalytics.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -58,17 +59,25 @@ const MIME = {
 
 const users = new Map();
 const sessions = new Map();
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions) if (session.expires_at <= now) sessions.delete(id);
+}, 60_000).unref();
 const datasets = new Map();
 const trash = new Map();
 const auditEvents = [];
+const MAX_AUDIT_EVENTS_PER_WORKSPACE = 300;
 const reports = [];
 const workspaces = new Map();
 const pendingInvites = new Map();
 const knowledgeDocuments = new Map();
 const assignments = new Map();
+const savedAnalyses = new Map();
 const ALL_CAPABILITIES = new Set(Object.values(ROLE_CAPABILITIES).flatMap((capabilities) => [...capabilities]));
 let stateDirty = false;
-let persistenceQueue = Promise.resolve();
+let requestQueue = Promise.resolve();
+let committedState = null;
+let durabilityLost = false;
 let persistenceStatus = CONFIG.SUPABASE_URL ? "connecting" : "memory";
 let persistenceError = null;
 
@@ -83,11 +92,12 @@ function serializeState() {
     pendingInvites: [...pendingInvites.entries()],
     knowledgeDocuments: [...knowledgeDocuments.values()],
     assignments: [...assignments.values()],
+    savedAnalyses: [...savedAnalyses.entries()],
   };
 }
 
 function restoreState(state) {
-  users.clear(); datasets.clear(); trash.clear(); workspaces.clear(); pendingInvites.clear(); knowledgeDocuments.clear(); assignments.clear();
+  users.clear(); datasets.clear(); trash.clear(); workspaces.clear(); pendingInvites.clear(); knowledgeDocuments.clear(); assignments.clear(); savedAnalyses.clear();
   for (const user of state.users ?? []) users.set(user.email, user);
   for (const dataset of state.datasets ?? []) datasets.set(dataset.id, dataset);
   for (const dataset of state.trash ?? []) trash.set(dataset.id, dataset);
@@ -95,21 +105,17 @@ function restoreState(state) {
   for (const [token, invite] of state.pendingInvites ?? []) pendingInvites.set(token, invite);
   for (const document of state.knowledgeDocuments ?? []) knowledgeDocuments.set(document.id, document);
   for (const assignment of state.assignments ?? []) assignments.set(assignment.id, assignment);
-  auditEvents.splice(0, auditEvents.length, ...(state.auditEvents ?? []).slice(0, 300));
+  for (const [key, analysis] of state.savedAnalyses ?? []) savedAnalyses.set(key, analysis);
+  auditEvents.length = 0;
+  for (const event of state.auditEvents ?? []) auditEvents.push(event);
   reports.splice(0, reports.length, ...(state.reports ?? []));
 }
 
-function persistState() {
-  if (!CONFIG.SUPABASE_URL || !stateDirty) return persistenceQueue;
+async function persistState() {
+  const snapshot = structuredClone(serializeState());
+  await saveState(snapshot);
+  committedState = snapshot;
   stateDirty = false;
-  const snapshot = serializeState();
-  persistenceQueue = persistenceQueue.then(() => saveState(snapshot)).catch((error) => {
-    stateDirty = true;
-    persistenceStatus = "unavailable";
-    persistenceError = "Supabase persistence failed.";
-    console.error(persistenceError);
-  });
-  return persistenceQueue;
 }
 
 function workspaceDatasets(workspaceId) {
@@ -171,7 +177,15 @@ function addAudit(user, action, entityType, entityId, status = "succeeded") {
     entity_id: String(entityId),
     status,
   });
-  if (auditEvents.length > 300) auditEvents.pop();
+  const workspaceId = user?.workspace_id ?? null;
+  let retained = 0;
+  for (let index = 0; index < auditEvents.length; index++) {
+    if (auditEvents[index].workspace_id !== workspaceId) continue;
+    if (++retained > MAX_AUDIT_EVENTS_PER_WORKSPACE) {
+      auditEvents.splice(index, 1);
+      break;
+    }
+  }
   stateDirty = true;
 }
 
@@ -210,6 +224,27 @@ function summarizeDataset(d) {
   };
 }
 
+function datasetFingerprint(columns, rows) {
+  const hash = crypto.createHash("sha256");
+  hash.update(JSON.stringify(columns) + "\n");
+  for (const row of rows) hash.update(JSON.stringify(columns.map((column) => row[column] ?? null)) + "\n");
+  return hash.digest("hex");
+}
+
+function datasetStorageBytes(rows) {
+  let bytes = 2;
+  for (const row of rows) bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+  return bytes;
+}
+
+function checkDatasetQuota(workspaceId, additionalBytes) {
+  const stored = [...workspaceDatasets(workspaceId), ...workspaceTrash(workspaceId)];
+  const used = stored.reduce((sum, dataset) => sum + (dataset.storage_bytes ?? datasetStorageBytes(dataset.rows)), 0);
+  if (used + additionalBytes > CONFIG.MAX_WORKSPACE_DATASET_BYTES) {
+    throw { status: 413, code: "WORKSPACE_DATASET_QUOTA", message: "Workspace dataset storage limit reached. Free space in Trash before importing more data." };
+  }
+}
+
 function registerDataset({ name, tableName, format, rawBytes, columns, rows, owner, workspaceId, parentIds = [] }) {
   const id = `ds_${crypto.randomUUID().slice(0, 10)}`;
   const record = {
@@ -218,7 +253,8 @@ function registerDataset({ name, tableName, format, rawBytes, columns, rows, own
     table_name: tableName.replace(/[^a-zA-Z0-9_]/g, "_").toLowerCase(),
     format,
     bytes: rawBytes,
-    sha256: sha256Hex(JSON.stringify({ name, rows: rows.length, columns })),
+    storage_bytes: datasetStorageBytes(rows),
+    sha256: datasetFingerprint(columns, rows),
     columns,
     rows,
     profile: profileRows(columns, rows),
@@ -297,8 +333,22 @@ function removeLegacyDemoState() {
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
-  res.writeHead(status, securityHeaders({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...extraHeaders }));
-  res.end(JSON.stringify(payload));
+  sendResponse(res, status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...extraHeaders }, JSON.stringify(payload));
+}
+
+const pendingResponses = new WeakMap();
+function sendResponse(res, status, headers, body) {
+  const send = () => {
+    res.writeHead(status, securityHeaders(headers));
+    res.end(body);
+  };
+  if (pendingResponses.has(res)) pendingResponses.set(res, send);
+  else send();
+}
+
+function isCalendarDate(value) {
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function readJsonBody(req) {
@@ -324,7 +374,12 @@ function readJsonBody(req) {
       if (rejected) return;
       try {
         const text = Buffer.concat(chunks).toString("utf8");
-        resolve(text ? JSON.parse(text) : {});
+        const body = text ? JSON.parse(text) : {};
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          reject({ status: 400, code: "INVALID_JSON", message: "Expected a JSON object." });
+          return;
+        }
+        resolve(body);
       } catch {
         reject({ status: 400, code: "INVALID_JSON", message: "Malformed JSON request body." });
       }
@@ -390,10 +445,11 @@ removeLegacyDemoState();
 if (CONFIG.SUPABASE_URL && persistenceStatus === "ready" && (!storedState || stateDirty)) {
   stateDirty = true;
   await persistState();
-  if (stateDirty) throw new Error("Supabase is configured but the initial database state could not be saved.");
+} else if (persistenceStatus === "ready") {
+  committedState = structuredClone(serializeState());
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   let pathname = "/";
   let urlObj;
   try {
@@ -405,6 +461,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (durabilityLost && pathname.startsWith("/api/")) {
+      sendJson(res, 503, { error: { code: "PERSISTENCE_UNAVAILABLE", message: "Storage is unavailable. Restart after restoring connectivity." } });
+      return;
+    }
     if (pathname.startsWith("/api/") && !checkCsrf(req)) {
       sendJson(res, 403, { error: { code: "CSRF_BLOCKED", message: "Missing CSRF header or invalid origin." } });
       return;
@@ -422,18 +482,25 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === "/ready" && req.method === "GET") {
+      const ready = persistenceStatus === "ready" || persistenceStatus === "memory";
+      sendJson(res, ready ? 200 : 503, { ready });
+      return;
+    }
+
     // Auth endpoints
     if (pathname === "/api/auth/login" && req.method === "POST") {
       const body = await readJsonBody(req);
       const email = String(body.email ?? "").trim().toLowerCase();
       const password = String(body.password ?? "");
-      if (!checkRateLimit(`${req.socket.remoteAddress ?? "local"}:${email}`)) {
+      if (!checkRateLimit(`login_ip:${req.socket.remoteAddress ?? "local"}`, 120) ||
+          !checkRateLimit(`login_account:${email}`)) {
         sendJson(res, 429, { error: { code: "RATE_LIMIT_EXCEEDED", message: "Too many login attempts." } });
         return;
       }
       const user = users.get(email);
       if (!user || !verifyPassword(password, user.password_hash)) {
-        addAudit({ email, role: "anonymous" }, "auth.login_failed", "session", email || "unknown", "failed");
+        addAudit({ email, role: "anonymous", workspace_id: user?.workspace_id }, "auth.login_failed", "session", email || "unknown", "failed");
         sendJson(res, 401, { error: { code: "INVALID_CREDENTIALS", message: "Invalid email or password." } });
         return;
       }
@@ -601,7 +668,12 @@ const server = http.createServer(async (req, res) => {
       const avatarUrlChanged = (auth.user.avatar_url ?? "") !== avatar.url;
       if (nameChanged) auth.user.name = name;
       if (bioChanged) auth.user.bio = bio;
-      if (passwordChanged) auth.user.password_hash = hashPassword(newPassword);
+      if (passwordChanged) {
+        auth.user.password_hash = hashPassword(newPassword);
+        for (const [sid, session] of sessions) {
+          if (sid !== auth.sid && session.email === auth.user.email) sessions.delete(sid);
+        }
+      }
       if (avatarUrlChanged) auth.user.avatar_url = avatar.url;
       if (nameChanged || bioChanged || passwordChanged || avatarUrlChanged) {
         addAudit(auth.user, avatarUrlChanged && !nameChanged && !bioChanged && !passwordChanged ? "auth.avatar_updated" : "auth.profile_updated", "user", auth.user.id);
@@ -632,7 +704,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return;
       const dsId = urlObj.searchParams.get("dataset_id") ?? "";
       const availableDatasets = workspaceDatasets(user.workspace_id);
-      const ds = availableDatasets.find((dataset) => dataset.id === dsId) ?? availableDatasets[0];
+      const ds = dsId ? availableDatasets.find((dataset) => dataset.id === dsId) : availableDatasets[0];
       if (!ds) {
         sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "No dataset available." } });
         return;
@@ -736,8 +808,8 @@ const server = http.createServer(async (req, res) => {
           rawBytes: upload.bytes.length,
         })));
       }
-      for (const [tableName, overrides] of Object.entries(typeOverrides)) {
-        if (!nestedOverrides && tableName !== "*") continue;
+      const overrideEntries = nestedOverrides ? Object.entries(typeOverrides) : [["*", typeOverrides]];
+      for (const [tableName, overrides] of overrideEntries) {
         const matchingTables = parsedTables.filter((table) => nestedOverrides ? table.tableName === tableName : true);
         for (const [columnName, type] of Object.entries(overrides)) {
           if (!allowedTypes.has(type) || !matchingTables.some((table) => table.columns.includes(columnName))) {
@@ -769,6 +841,7 @@ const server = http.createServer(async (req, res) => {
         });
         return;
       }
+      checkDatasetQuota(user.workspace_id, parsedTables.reduce((sum, table) => sum + datasetStorageBytes(table.rows), 0));
       const created = parsedTables.map((table) => registerDataset({
         name: table.name,
         tableName: table.tableName,
@@ -806,6 +879,7 @@ const server = http.createServer(async (req, res) => {
       const mode = String(body.mode ?? "inner").toLowerCase();
       const outputName = String(body.output_name ?? "combined.csv").trim().slice(0, 80);
       const combined = combineDatasets(left, right, mode, String(body.left_key ?? ""), String(body.right_key ?? ""));
+      checkDatasetQuota(user.workspace_id, datasetStorageBytes(combined.rows));
       const ds = registerDataset({
         name: outputName.endsWith(".csv") ? outputName : `${outputName}.csv`,
         tableName: outputName.replace(/\.(csv|json)$/i, ""),
@@ -896,7 +970,12 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const removedRows = target.rows.length - cleanedRows.length;
+      const storageBytes = datasetStorageBytes(cleanedRows);
+      const growth = storageBytes - (target.storage_bytes ?? datasetStorageBytes(target.rows));
+      if (growth > 0) checkDatasetQuota(user.workspace_id, growth);
+      target.storage_bytes = storageBytes;
       target.rows = cleanedRows;
+      target.sha256 = datasetFingerprint(target.columns, cleanedRows);
       const overrides = Object.fromEntries((target.profile?.columns ?? [])
         .filter((column) => column.type_override)
         .map((column) => [column.name, column.semantic_type]));
@@ -904,6 +983,53 @@ const server = http.createServer(async (req, res) => {
       markRelationalProfiles(user.workspace_id);
       addAudit(user, "dataset.auto_cleaned", "dataset", target.id);
       sendJson(res, 200, { dataset: summarizeDataset(target), removed_rows: removedRows });
+      return;
+    }
+
+    const savedAnalysisMatch = pathname.match(/^\/api\/datasets\/([a-zA-Z0-9_-]+)\/saved-analysis$/);
+    if (savedAnalysisMatch && (req.method === "GET" || req.method === "PUT")) {
+      const user = requireCap(req, res, "dataset:read");
+      if (!user) return;
+      const dataset = datasets.get(savedAnalysisMatch[1]);
+      if (!dataset || dataset.workspace_id !== user.workspace_id) {
+        sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "Dataset not found." } });
+        return;
+      }
+      const key = `${user.id}:${dataset.id}`;
+      if (req.method === "GET") {
+        const saved = savedAnalyses.get(key);
+        sendJson(res, 200, { saved: saved?.revision === dataset.sha256 ? saved : null, stale: Boolean(saved && saved.revision !== dataset.sha256) });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const options = body.options;
+      if (!options || typeof options !== "object" || Array.isArray(options) || JSON.stringify(options).length > 24_000) {
+        sendJson(res, 400, { error: { code: "INVALID_ANALYSIS", message: "Provide valid analysis options." } });
+        return;
+      }
+      if (datasets.get(dataset.id) !== dataset || body.revision !== dataset.sha256) {
+        sendJson(res, 409, { error: { code: "DATASET_CHANGED", message: "Reopen the analysis before saving to use the current dataset." } });
+        return;
+      }
+      analyzeDataset(dataset, options);
+      const saved = { revision: dataset.sha256, options, updated_at: new Date().toISOString() };
+      savedAnalyses.set(key, saved);
+      addAudit(user, "analysis.saved", "dataset", dataset.id);
+      sendJson(res, 200, { saved });
+      return;
+    }
+
+    const analysisMatch = pathname.match(/^\/api\/datasets\/([a-zA-Z0-9_-]+)\/analysis$/);
+    if (analysisMatch && req.method === "POST") {
+      const user = requireCap(req, res, "dataset:read");
+      if (!user) return;
+      const dataset = datasets.get(analysisMatch[1]);
+      if (!dataset || dataset.workspace_id !== user.workspace_id) {
+        sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "Dataset not found." } });
+        return;
+      }
+      const options = await readJsonBody(req);
+      sendJson(res, 200, { analysis: analyzeDataset(dataset, options) });
       return;
     }
 
@@ -972,7 +1098,8 @@ const server = http.createServer(async (req, res) => {
       if (!user) return;
       const body = await readJsonBody(req);
       const availableDatasets = workspaceDatasets(user.workspace_id);
-      const ds = availableDatasets.find((dataset) => dataset.id === String(body.dataset_id ?? "")) ?? availableDatasets[0];
+      const datasetId = String(body.dataset_id ?? "").trim();
+      const ds = datasetId ? availableDatasets.find((dataset) => dataset.id === datasetId) : availableDatasets[0];
       if (!ds) {
         sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "Dataset not found." } });
         return;
@@ -992,7 +1119,7 @@ const server = http.createServer(async (req, res) => {
         title: body.title ? String(body.title).slice(0, 120) : `${ROLE_META[user.role].label} Brief — ${ds.name}`,
         dataset_name: ds.name,
         dataset_id: ds.id,
-        dataset_sha256: ds.sha256,
+        dataset_sha256: datasetFingerprint(ds.columns, ds.rows),
         author_email: user.email,
         author_role: user.role,
         workspace_id: user.workspace_id,
@@ -1061,8 +1188,7 @@ const server = http.createServer(async (req, res) => {
             }
           } catch (error) {
             console.error(`Knowledge retrieval failed (${error instanceof Error ? error.name : "unknown error"}).`);
-            sendJson(res, 502, { error: { code: "KNOWLEDGE_RETRIEVAL_FAILED", message: "Workspace knowledge could not be retrieved right now. Please try again." } });
-            return;
+            retrievedContext = findKeywordKnowledge(workspaceKnowledge, user.workspace_id, question, 5);
           }
         } else {
           retrievedContext = findKeywordKnowledge(workspaceKnowledge, user.workspace_id, question, 5);
@@ -1082,13 +1208,12 @@ const server = http.createServer(async (req, res) => {
         };
         let response;
         let lastError;
+        const deadline = AbortSignal.timeout(CONFIG.AI_TIMEOUT_MS);
         for (let attempt = 0; attempt < 3; attempt++) {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), CONFIG.AI_TIMEOUT_MS);
           try {
             response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(CONFIG.GEMINI_MODEL)}:generateContent`, {
               method: "POST",
-              signal: controller.signal,
+              signal: deadline,
               headers: { "Content-Type": "application/json", "x-goog-api-key": CONFIG.GEMINI_API_KEY },
               body: JSON.stringify(aiPayload),
             });
@@ -1099,8 +1224,6 @@ const server = http.createServer(async (req, res) => {
             lastError = error;
             if (!(error instanceof Error && error.name === "AbortError") || attempt === 2) break;
             await new Promise((resolve) => setTimeout(resolve, 200 * (2 ** attempt)));
-          } finally {
-            clearTimeout(timeout);
           }
         }
         try {
@@ -1121,7 +1244,7 @@ const server = http.createServer(async (req, res) => {
           }
           mode = "gemini-generate-content";
         } catch (error) {
-          const timedOut = error instanceof Error && error.name === "AbortError";
+          const timedOut = error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
           console.error(`AI provider request ${timedOut ? "timed out" : "failed"} (${error instanceof Error ? error.name : "unknown error"}).`);
           sendJson(res, timedOut ? 504 : 502, {
             error: {
@@ -1234,8 +1357,7 @@ const server = http.createServer(async (req, res) => {
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, CONFIG.MAX_SQL_LIMIT) : [];
       const csv = [cols.map(sanitizeCsvCell).join(","), ...rows.map((r) => cols.map((c) => sanitizeCsvCell(r?.[c])).join(","))].join("\n");
       addAudit(user, "export.csv_safe", "export", `${rows.length}_rows`);
-      res.writeHead(200, securityHeaders({ "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="atlasiq-export.csv"' }));
-      res.end(csv);
+      sendResponse(res, 200, { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="atlasiq-export.csv"' }, csv);
       return;
     }
 
@@ -1299,7 +1421,17 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/audit" && req.method === "GET") {
       const user = requireCap(req, res, "audit:read");
       if (!user) return;
-      sendJson(res, 200, { events: auditEvents.filter((event) => event.workspace_id === user.workspace_id) });
+      const events = auditEvents.filter((event) => event.workspace_id === user.workspace_id);
+      const limit = Number(urlObj.searchParams.get("limit") ?? MAX_AUDIT_EVENTS_PER_WORKSPACE);
+      const before = urlObj.searchParams.get("before");
+      const cursorIndex = before ? events.findIndex(event => event.id === before) : -1;
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_AUDIT_EVENTS_PER_WORKSPACE || (before && cursorIndex < 0)) {
+        sendJson(res, 400, { error: { code: "INVALID_AUDIT_PAGE", message: "Choose a valid audit cursor and page size." } });
+        return;
+      }
+      const start = cursorIndex + 1;
+      const page = events.slice(start, start + limit);
+      sendJson(res, 200, { events: page, next_cursor: start + limit < events.length ? page.at(-1).id : null });
       return;
     }
 
@@ -1310,7 +1442,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const visible = [...assignments.values()].filter((assignment) => assignment.workspace_id === user.workspace_id
-        && (user.role === "admin" || assignment.assignee_id === user.id || assignment.created_by === user.id));
+        && (user.role === "admin" || (user.role === "analyst" && assignment.assignee_id === user.id)));
       sendJson(res, 200, { assignments: visible });
       return;
     }
@@ -1327,7 +1459,7 @@ const server = http.createServer(async (req, res) => {
       }
       const title = String(body.title ?? "").trim().slice(0, 160);
       const dueDate = String(body.due_date ?? "").trim();
-      if (title.length < 2 || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(`${dueDate}T00:00:00Z`))) {
+      if (title.length < 2 || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || !isCalendarDate(dueDate)) {
         sendJson(res, 400, { error: { code: "INVALID_ASSIGNMENT", message: "Provide a title and due date in YYYY-MM-DD format." } });
         return;
       }
@@ -1359,7 +1491,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const assignment = assignments.get(assignmentMatch[1]);
-      if (!assignment || assignment.workspace_id !== actor.workspace_id || (actor.role !== "admin" && assignment.assignee_id !== actor.id)) {
+      if (!assignment || assignment.workspace_id !== actor.workspace_id || (actor.role !== "admin" && (actor.role !== "analyst" || assignment.assignee_id !== actor.id))) {
         sendJson(res, 404, { error: { code: "ASSIGNMENT_NOT_FOUND", message: "Assignment not found." } });
         return;
       }
@@ -1404,11 +1536,37 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     const status = typeof err?.status === "number" ? err.status : 500;
     const code = typeof err?.code === "string" ? err.code : "INTERNAL_ERROR";
+    if (status >= 500) console.error("Request failed", { method: req.method, code, status });
     const message = status < 500 && typeof err?.message === "string" ? err.message : "Unexpected server error.";
     sendJson(res, status, { error: { code, message } });
-  } finally {
-    await persistState();
   }
+}
+
+const server = http.createServer((req, res) => {
+  if (!committedState) return void handleRequest(req, res);
+  // The snapshot has one writer. Hold responses until its commit finishes.
+  requestQueue = requestQueue.then(async () => {
+    if (res.destroyed) return;
+    pendingResponses.set(res, null);
+    const previousSessions = new Map(sessions);
+    try {
+      await handleRequest(req, res);
+      if (stateDirty) await persistState();
+      pendingResponses.get(res)?.();
+    } catch {
+      restoreState(structuredClone(committedState));
+      sessions.clear();
+      for (const [id, session] of previousSessions) sessions.set(id, session);
+      stateDirty = false;
+      durabilityLost = true;
+      persistenceStatus = "unavailable";
+      persistenceError = "Supabase persistence failed.";
+      pendingResponses.delete(res);
+      sendJson(res, 503, { error: { code: "PERSISTENCE_UNAVAILABLE", message: "Storage could not confirm the change." } });
+    } finally {
+      pendingResponses.delete(res);
+    }
+  });
 });
 
 server.listen(CONFIG.PORT, CONFIG.HOST, () => {

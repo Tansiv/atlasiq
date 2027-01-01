@@ -23,6 +23,7 @@ export const CONFIG = {
   // upload contract. A single request may contain multiple files, but the
   // complete request remains bounded to 12 MiB.
   MAX_BODY_BYTES: 12 * 1024 * 1024,
+  MAX_WORKSPACE_DATASET_BYTES: Number(process.env.MAX_WORKSPACE_DATASET_BYTES ?? 128 * 1024 * 1024),
   MAX_SQL_LIMIT: 500,
   MAX_SAMPLE_ROWS: 100,
   SUPABASE_URL: process.env.SUPABASE_URL ?? "",
@@ -35,6 +36,12 @@ export const CONFIG = {
   AI_TIMEOUT_MS: 20_000,
 };
 
+if (!Number.isSafeInteger(CONFIG.MAX_WORKSPACE_DATASET_BYTES) || CONFIG.MAX_WORKSPACE_DATASET_BYTES < 1) {
+  throw new Error("MAX_WORKSPACE_DATASET_BYTES must be a positive integer.");
+}
+if (CONFIG.PERSISTENCE_REQUIRED && !CONFIG.SUPABASE_URL) {
+  throw new Error("SUPABASE_URL is required when persistence is required.");
+}
 if (Boolean(CONFIG.SUPABASE_URL) !== Boolean(CONFIG.SUPABASE_SERVICE_ROLE_KEY)) {
   throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured together.");
 }
@@ -44,7 +51,7 @@ if (!Number.isInteger(CONFIG.PORT) || CONFIG.PORT < 1 || CONFIG.PORT > 65535) {
 if (CONFIG.SUPABASE_URL && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(CONFIG.SUPABASE_URL)) {
   throw new Error("SUPABASE_URL must be the HTTPS project URL from Supabase API settings.");
 }
-if (process.env.NODE_ENV === "production" && (process.env.SESSION_SECRET ?? "").length < 32) {
+if (process.env.NODE_ENV === "production" && ((process.env.SESSION_SECRET ?? "").length < 32 || process.env.SESSION_SECRET === "replace-with-strong-random-secret")) {
   throw new Error("SESSION_SECRET must contain at least 32 characters in production.");
 }
 

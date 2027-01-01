@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+
+const mode = process.argv[2];
+if (mode) {
+  const fetchLocal = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).startsWith(process.env.SUPABASE_URL)) return fetchLocal(url, options);
+    if (!options.method) {
+      if (mode === "degraded") throw new Error("Simulated load failure");
+      return Response.json([{ payload: {} }]);
+    }
+    process.send("save");
+    return new Response(null, { status: mode === "failed-save" ? 503 : 204 });
+  };
+  await import("../server.mjs");
+} else {
+  for (const [index, scenario] of ["degraded", "failed-save", "saved"].entries()) {
+    const port = 20_000 + (process.pid % 10_000) * 3 + index;
+    const base = `http://127.0.0.1:${port}`;
+    const child = fork(fileURLToPath(import.meta.url), [scenario], {
+      env: { ...process.env, NODE_ENV: "test", PORT: String(port), HOST: "127.0.0.1",
+        SUPABASE_URL: "https://fixture.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "fixture-only",
+        PERSISTENCE_REQUIRED: "false", GEMINI_API_KEY: "", MAX_WORKSPACE_DATASET_BYTES: "40" },
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    });
+    let writes = 0;
+    child.on("message", () => writes++);
+    try {
+      let health;
+      for (let i = 0; i < 150; i++) {
+        health = await fetch(base + "/health").catch(() => null);
+        if (health?.ok) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(health?.ok, "Local API must start");
+      const response = await fetch(base + "/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ" },
+        body: JSON.stringify({ email: "owner@fixture.test", name: "Fixture Owner", workspace_name: "Fixture", password: "FixturePassword123!" }),
+      });
+      assert.equal(response.status, scenario === "failed-save" ? 503 : 201);
+      assert.equal(Boolean(response.headers.get("set-cookie")), scenario !== "failed-save");
+      assert.equal((await fetch(base + "/ready")).status, scenario === "saved" ? 200 : 503);
+      assert.equal(writes, scenario === "degraded" ? 0 : 1);
+      if (scenario === "saved") {
+        const headers = { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ",
+          Cookie: response.headers.get("set-cookie").split(";")[0] };
+        const upload = await fetch(base + "/api/datasets/upload", { method: "POST", headers,
+          body: JSON.stringify({ filename: "quota.csv", content: "value\n" + "x".repeat(100) + "\n" }) });
+        assert.equal(upload.status, 413);
+        assert.equal((await upload.json()).error.code, "WORKSPACE_DATASET_QUOTA");
+        assert.deepEqual(await (await fetch(base + "/api/datasets", { headers })).json(), { datasets: [] });
+        assert.equal(writes, 1);
+        const imported = await fetch(base + "/api/datasets/upload", { method: "POST", headers,
+          body: JSON.stringify({ filename: "small.csv", content: "value\n10\n20\n" }) });
+        assert.equal(imported.status, 201);
+        const { dataset } = await imported.json();
+        const endpoint = base + `/api/datasets/${dataset.id}/saved-analysis`;
+        const options = { bins: 5 };
+        const save = (revision) => fetch(endpoint, { method: "PUT", headers, body: JSON.stringify({ revision, options }) });
+        assert.equal((await save("stale")).status, 409);
+        assert.equal((await save(dataset.sha256)).status, 200);
+        assert.deepEqual((await (await fetch(endpoint, { headers })).json()).saved.options, options);
+        assert.equal((await fetch(endpoint)).status, 401);
+        assert.ok((await (await fetch(base + "/api/audit?limit=1", { headers })).json()).next_cursor);
+
+      }
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exit = once(child, "exit");
+        child.kill();
+        await exit;
+      }
+    }
+  }
+  console.log("PASS snapshot saves, rejected commits, and safe degraded startup");
+}

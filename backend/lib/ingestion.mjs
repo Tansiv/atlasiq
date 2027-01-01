@@ -183,17 +183,19 @@ function sheetTables(buffer, selectedSheets) {
   if (unknown.length) fail(400, "INVALID_SHEET_SELECTION", `Unknown worksheet: ${unknown[0]}.`);
   return names.map((sheetName) => {
     const sheet = workbook.Sheets[sheetName];
-    const data = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: null, blankrows: false });
+    const data = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: null, blankrows: true });
     if (data.length - 1 > MAX_ROWS) fail(413, "ROW_LIMIT_EXCEEDED", `Worksheet '${sheetName}' exceeds the ${MAX_ROWS.toLocaleString()} row limit.`);
+    const origin = XLSX.utils.decode_range(sheet["!ref"] ?? "A1").s;
     const header = (data.shift() ?? []).map((value) => String(value ?? "").trim());
-    const rows = data.slice(0, MAX_ROWS).map((cells, rowIndex) => {
+    const rows = data.flatMap((cells, rowIndex) => {
+      if (!cells.some((value) => value !== null && value !== undefined)) return [];
       const row = Object.create(null);
       header.forEach((column, index) => {
-        const address = XLSX.utils.encode_cell({ r: rowIndex + 1, c: index });
+        const address = XLSX.utils.encode_cell({ r: origin.r + rowIndex + 1, c: origin.c + index });
         const cell = sheet[address];
         row[column] = cell?.f ? null : (cells[index] ?? null);
       });
-      return row;
+      return [row];
     });
     return { name: sheetName, ...assertTable(header, rows) };
   });
