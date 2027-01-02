@@ -548,7 +548,9 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
       const body = mode === "login"
         ? { email: String(data.get("email")), password: String(data.get("password")), remember: data.get("remember") === "on" }
         : {
-            name: String(data.get("name")),
+            name: inviteToken
+              ? String(data.get("name"))
+              : [data.get("given_name"), data.get("family_name")].map((part) => String(part ?? "").trim()).join(" "),
             password: String(data.get("password")),
             ...(inviteToken ? { token: inviteToken } : { email: String(data.get("email")), workspace_name: String(data.get("workspace")) }),
           };
@@ -567,7 +569,7 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
   const isResetRequest = mode === "request-reset";
   const isResetComplete = mode === "complete-reset";
   return (
-    <div className="atlasiq-auth-viewport">
+    <main className="atlasiq-auth-viewport" aria-labelledby="account-title">
       <div className="atlasiq-split-card">
         <div className="atlasiq-left-panel">
         <div className="atlasiq-visual-stage" aria-hidden="true">
@@ -624,11 +626,10 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
         </div>
         <div className="atlasiq-hero-copy">
           <h2 className="atlasiq-hero-headline">
-            Make sense of<br />
-            your team’s <span className="atlasiq-cyan-highlight">data.</span>
+            {isCreate && !inviteToken ? <>Build faster with<br />unified <span className="atlasiq-cyan-highlight">analytics.</span></> : <>Make sense of<br />your team’s <span className="atlasiq-cyan-highlight">data.</span></>}
           </h2>
           <p className="atlasiq-hero-subtitle">
-            Check your sources, explore trends, and share findings from one workspace.
+            {isCreate && !inviteToken ? "Create a workspace to explore data and share findings with your team." : "Check your sources, explore trends, and share findings from one workspace."}
           </p>
         </div>
       </div>
@@ -644,21 +645,12 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
               type="button"
               className="atlasiq-control-btn theme-toggle-pill-btn"
               onClick={onToggleTheme}
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-              title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+              aria-label={`Use ${theme === "dark" ? "light" : "dark"} mode in the workspace`}
+              title={`Use ${theme === "dark" ? "light" : "dark"} mode in the workspace`}
             >
               <span className="theme-toggle-thumb-inner">
                 {theme === "dark" ? <Moon size={14} /> : <Sun size={14} />}
               </span>
-            </button>
-            <button
-              type="button"
-              className="atlasiq-control-btn gear-btn"
-              onClick={() => alert("Workspace settings & preferences")}
-              aria-label="Settings"
-              title="Settings"
-            >
-              <Settings2 size={16} />
             </button>
           </div>
         </div>
@@ -679,7 +671,7 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
                   : isCreate && inviteToken
                     ? "Set a password to accept your invitation."
                     : isCreate
-                      ? "Use your work email to open your workspace."
+                      ? "Set up your AtlasIQ workspace with your work email."
                       : isResetRequest
                         ? "Enter the email address associated with your account."
                         : mode === "request-sent"
@@ -694,21 +686,33 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
               <button type="button" className="atlasiq-primary-btn" onClick={() => changeMode("login")}>Return to sign in</button>
             </div>
           ) : <form className="atlasiq-auth-form" onSubmit={submit}>
-          {isCreate && (
+          {isCreate && !inviteToken && (
+            <div className="atlasiq-name-row">
+              <div className="atlasiq-field-group">
+                <label className="atlasiq-field-label" htmlFor="account-given-name">First name</label>
+                <input id="account-given-name" name="given_name" autoComplete="given-name" required maxLength={39} placeholder="Alex" className="atlasiq-text-input" />
+              </div>
+              <div className="atlasiq-field-group">
+                <label className="atlasiq-field-label" htmlFor="account-family-name">Last name</label>
+                <input id="account-family-name" name="family_name" autoComplete="family-name" required maxLength={40} placeholder="Morgan" className="atlasiq-text-input" />
+              </div>
+            </div>
+          )}
+          {isCreate && inviteToken && (
             <div className="atlasiq-field-group">
-              <label className="atlasiq-field-label">Full name</label>
+              <label className="atlasiq-field-label" htmlFor="account-name">Full name</label>
               <div className="atlasiq-input-wrapper">
                 <UserCircle size={17} className="atlasiq-input-icon" aria-hidden="true" />
-                <input name="name" autoComplete="name" required minLength={2} placeholder="Jane Doe" className="atlasiq-text-input" />
+                <input id="account-name" name="name" autoComplete="name" required minLength={2} maxLength={80} placeholder="Jane Doe" className="atlasiq-text-input" />
               </div>
             </div>
           )}
           {isCreate && !inviteToken && (
             <div className="atlasiq-field-group">
-              <label className="atlasiq-field-label">Workspace name</label>
+              <label className="atlasiq-field-label" htmlFor="account-workspace">Workspace name</label>
               <div className="atlasiq-input-wrapper">
                 <Database size={17} className="atlasiq-input-icon" aria-hidden="true" />
-                <input name="workspace" required minLength={2} placeholder="Acme Analytics" className="atlasiq-text-input" />
+                <input id="account-workspace" name="workspace" autoComplete="organization" required minLength={2} placeholder="Acme Analytics" className="atlasiq-text-input" />
               </div>
             </div>
           )}
@@ -717,8 +721,7 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
               <label className="atlasiq-field-label" htmlFor="account-email">Work email</label>
               <div className="atlasiq-input-wrapper">
                 <Mail size={17} className="atlasiq-input-icon" aria-hidden="true" />
-                <input id="account-email" name="email" type="email" autoComplete="email" required placeholder="name@company.com" className={`atlasiq-text-input ${isResetRequest ? "" : "has-badge"}`} />
-                {!isResetRequest && <span className="atlasiq-work-badge">Work</span>}
+                <input id="account-email" name="email" type="email" autoComplete="email" required placeholder="name@company.com" className="atlasiq-text-input" />
               </div>
             </div>
           )}
@@ -808,7 +811,7 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
       </div>
     </div>
     {signedOut && <div className="auth-signout-toast" role="status"><span><Check size={14} /></span>Signed out</div>}
-  </div>
+  </main>
   );
 }
 

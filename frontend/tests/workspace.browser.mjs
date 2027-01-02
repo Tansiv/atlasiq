@@ -120,13 +120,16 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: base });
   await until('Boolean(document.querySelector(".atlasiq-auth-form .atlasiq-checkbox-label input[name=privacy_consent]"))');
-  for (const width of [1440, 820, 390, 320]) {
+  for (const width of [1440, 901, 900, 820, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 844 : 1000, deviceScaleFactor: 1, mobile: false });
     const consentLayout = await evaluate(`(() => {
       const label = document.querySelector(".atlasiq-auth-form .atlasiq-checkbox-label");
       const checkbox = label.querySelector("input").getBoundingClientRect();
       const copy = label.querySelector("span").getBoundingClientRect();
-      const card = document.querySelector(".atlasiq-split-card").getBoundingClientRect();
+      const cardElement = document.querySelector(".atlasiq-split-card");
+      const card = cardElement.getBoundingClientRect();
+      const cardStyle = getComputedStyle(cardElement);
+      const canvas = getComputedStyle(cardElement.parentElement);
       const left = document.querySelector(".atlasiq-left-panel").getBoundingClientRect();
       const right = document.querySelector(".atlasiq-right-panel").getBoundingClientRect();
       const divider = document.querySelector(".atlasiq-vertical-divider").getBoundingClientRect();
@@ -137,8 +140,15 @@ try {
         checkboxY: checkbox.y,
         copyY: copy.y,
         overflowX: document.documentElement.scrollWidth > innerWidth,
-        stacked: getComputedStyle(document.querySelector(".atlasiq-split-card")).gridTemplateColumns.split(" ").length === 1,
+        stacked: cardStyle.gridTemplateColumns.split(" ").length === 1,
+        canvasColor: canvas.backgroundColor,
+        backgroundLayers: canvas.backgroundImage.match(/(?:radial|linear)-gradient/g),
+        cardRadius: cardStyle.borderTopLeftRadius,
+        cardBorder: cardStyle.borderTop,
         cardWidth: card.width,
+        cardCenterX: card.left + card.width / 2,
+        cardCenterY: card.top + card.height / 2,
+        viewportCenterX: document.documentElement.clientWidth / 2,
         leftWidth: left.width,
         rightWidth: right.width,
         dividerWidth: divider.width,
@@ -151,6 +161,15 @@ try {
     assert.ok(consentLayout.copyX > consentLayout.checkboxX, `Consent copy sits beside its checkbox at ${width}px`);
     assert.ok(Math.abs(consentLayout.copyY - consentLayout.checkboxY) < 8, `Consent copy aligns with its checkbox at ${width}px`);
     assert.equal(consentLayout.overflowX, false, `Sign-in has no horizontal overflow at ${width}px`);
+    assert.equal(consentLayout.canvasColor, "rgb(9, 14, 26)");
+    assert.deepEqual(consentLayout.backgroundLayers, ["radial-gradient", "radial-gradient", "linear-gradient", "linear-gradient"]);
+    assert.equal(consentLayout.cardRadius, "22px");
+    assert.equal(consentLayout.cardBorder, "1px solid rgba(255, 255, 255, 0.08)");
+    assert.ok(Math.abs(consentLayout.cardCenterX - consentLayout.viewportCenterX) < 1, `Card is horizontally centered at ${width}px`);
+    if (width === 1440) {
+      assert.equal(consentLayout.cardWidth, 1080);
+      assert.ok(Math.abs(consentLayout.cardCenterY - 500) < 1, "Desktop card is vertically centered");
+    }
     if (width > 900) {
       assert.equal(consentLayout.stacked, false, `Split card keeps two columns at ${width}px`);
       assert.ok(Math.abs(consentLayout.leftWidth - consentLayout.rightWidth) < 2, `Split card columns stay equal at ${width}px`);
@@ -167,13 +186,14 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await delay(100);
-  assert.equal(await evaluate('getComputedStyle(document.querySelector(".atlasiq-form-container")).animationName'), "none");
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".atlasiq-ribbon-wrapper")).animationName'), "none");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const initialAuthTheme = await evaluate("document.documentElement.dataset.theme");
   const authColors = [
     [".atlasiq-heading-section h1"], [".atlasiq-heading-section p"], [".atlasiq-field-label"],
-    [".atlasiq-text-input[name=email]"], [".atlasiq-text-input[name=email]", "borderTopColor", 1.5],
-    [".atlasiq-primary-btn"], [".account-link"], [".account-footer a"], [".atlasiq-hero-headline"],
+    [".atlasiq-text-input[name=email]"], [".atlasiq-text-input[name=email]", "placeholder"],
+    [".atlasiq-text-input[name=email]", "borderTopColor", 1.5],
+    [".atlasiq-primary-btn"], [".account-switch"], [".account-link"], [".account-footer a"], [".atlasiq-hero-headline"],
   ];
   await assertContrast(authColors, "Account contrast in initial theme");
   if (initialAuthTheme !== "dark") {
@@ -232,7 +252,8 @@ try {
   await until('Boolean(document.querySelector(".atlasiq-text-input[name=workspace]"))');
   await evaluate(`(() => {
     const form = document.querySelector(".atlasiq-auth-form");
-    form.elements.name.value = "Browser Reviewer";
+    form.elements.given_name.value = "Browser";
+    form.elements.family_name.value = "Reviewer";
     form.elements.workspace.value = "Browser test workspace";
     form.elements.email.value = "reviewer@browser.test";
     form.elements.password.value = "BrowserTest123!";

@@ -24,21 +24,27 @@ async function checkedFetch(url, init) {
   return response;
 }
 
+function readStateRow(rows) {
+  if (!Array.isArray(rows) || rows.length > 1) throw new Error("Supabase returned an invalid state response.");
+  if (!rows.length) return { payload: null, revision: 0 };
+  const row = rows[0];
+  if (!Number.isSafeInteger(row?.revision) || row.revision < 0) {
+    throw new Error("Supabase returned an invalid state revision.");
+  }
+  return row;
+}
+
 export async function loadState() {
   if (!CONFIG.SUPABASE_URL) return { payload: null, revision: 0 };
   const url = `${endpoint()}?id=eq.${STATE_ROW_ID}&select=payload,revision&limit=1`;
   const response = await checkedFetch(url, { headers: headers() });
-  const rows = await response.json();
-  return Array.isArray(rows) && rows.length
-    ? { payload: rows[0].payload, revision: Number(rows[0].revision) }
-    : { payload: null, revision: 0 };
+  return readStateRow(await response.json());
 }
 
 export async function loadStateRevision() {
   if (!CONFIG.SUPABASE_URL) return 0;
   const response = await checkedFetch(`${endpoint()}?id=eq.${STATE_ROW_ID}&select=revision&limit=1`, { headers: headers() });
-  const rows = await response.json();
-  return Array.isArray(rows) && rows.length ? Number(rows[0].revision) : 0;
+  return readStateRow(await response.json()).revision;
 }
 
 export async function saveState(payload, expectedRevision) {
@@ -60,8 +66,3 @@ export async function saveState(payload, expectedRevision) {
   return result.revision;
 }
 
-export async function checkConnection() {
-  if (!CONFIG.SUPABASE_URL) return "memory";
-  await loadState();
-  return "supabase";
-}

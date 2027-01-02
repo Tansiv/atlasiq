@@ -135,7 +135,7 @@ async function refreshPersistedStateIfChanged() {
   const revision = await loadStateRevision();
   if (revision === committedRevision) return;
   const latest = await loadState();
-  if (latest.revision !== revision || !Number.isSafeInteger(latest.revision)) {
+  if (latest.revision < revision) {
     throw new Error("Supabase state revision changed while it was being loaded.");
   }
   restoreState(latest.payload ?? {});
@@ -1849,6 +1849,10 @@ async function handleRequest(req, res) {
 
 const server = http.createServer((req, res) => {
   if (!committedState) return void handleRequest(req, res);
+  // Vite emits flat, hashed assets that do not read or mutate workspace state.
+  if (req.method === "GET" && /^\/assets\/[\w-]+\.(?:js|css|woff2)$/.test(req.url ?? "")) {
+    return void handleRequest(req, res);
+  }
   // Serialize writes in-process and use revision checks between processes.
   requestQueue = requestQueue.then(async () => {
     if (res.destroyed) return;

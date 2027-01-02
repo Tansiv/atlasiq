@@ -2,6 +2,8 @@
 
 ## Done
 
+- Refined the midnight-navy sign-in canvas and centered 1080px card. The desktop grid keeps both panels equal as content changes, and at 900px and below the form leads a narrower stacked card. The sign-in surface stays dark, and its appearance control sets the workspace preference. Improved placeholder contrast and checkbox visibility, reduced decorative motion when requested, and removed the placeholder settings action.
+
 - Added revision-checked Supabase snapshot writes and conflict recovery so stale API processes reload the committed state and receive a retryable conflict instead of silently overwriting newer data. Added the required additive CAS migration; it has not yet been applied to a live Supabase project.
 - Added single-use, hashed, expiring password recovery tokens, email-enumeration-resistant responses, Resend delivery configuration, and session revocation after password changes.
 - Completed report draft editing, immutable publication versions, archive/restore transitions, and published-only stakeholder/assistant context.
