@@ -12,8 +12,9 @@ if (mode) {
   globalThis.fetch = async (url, options) => {
     if (!String(url).startsWith(process.env.SUPABASE_URL)) return fetchLocal(url, options);
     if (!options.method) {
+      process.send("read");
       if (mode === "degraded") throw new Error("Simulated load failure");
-      return Response.json([{ payload, revision }]);
+      return Response.json([{ payload, revision: mode === "invalid-revision" ? null : revision }]);
     }
     process.send("save");
     if (mode === "failed-save") return new Response(null, { status: 503 });
@@ -33,7 +34,8 @@ if (mode) {
   };
   await import("../server.mjs");
 } else {
-  for (const [index, scenario] of ["degraded", "failed-save", "saved", "conflict-save"].entries()) {
+  for (const [index, scenario] of ["degraded", "failed-save", "saved", "conflict-save", "invalid-revision"].entries()) {
+    const unavailable = scenario === "degraded" || scenario === "invalid-revision";
     const port = 20_000 + (process.pid % 10_000) * 3 + index;
     const base = `http://127.0.0.1:${port}`;
     const child = fork(fileURLToPath(import.meta.url), [scenario], {
@@ -43,7 +45,11 @@ if (mode) {
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });
     let writes = 0;
-    child.on("message", () => writes++);
+    let reads = 0;
+    child.on("message", (message) => {
+      if (message === "read") reads++;
+      if (message === "save") writes++;
+    });
     try {
       let health;
       for (let i = 0; i < 150; i++) {
@@ -52,6 +58,25 @@ if (mode) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       assert.ok(health?.ok, "Local API must start");
+      assert.equal(health.headers.get("referrer-policy"), "same-origin");
+      if (scenario === "saved") {
+        const html = await (await fetch(base)).text();
+        const script = html.match(/src="(\/assets\/[^"]+\.js)"/);
+        assert.ok(script, "The production build must provide a hashed script.");
+        const checkReads = reads;
+        const asset = await fetch(base + script[1]);
+        await asset.text();
+        assert.equal(asset.status, 200);
+        assert.match(asset.headers.get("content-type"), /javascript/);
+        assert.equal(reads, checkReads, "Asset requests bypass the snapshot store.");
+        const invalid = await fetch(base + "/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ" },
+          body: JSON.stringify({ email: "invalid@fixture.test", name: ["Fixture Owner"], workspace_name: "Fixture", password: "FixturePassword123!" }),
+        });
+        assert.equal(invalid.status, 400);
+        assert.equal((await invalid.json()).error.code, "INVALID_REGISTRATION");
+      }
       const response = await fetch(base + "/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Requested-With": "AtlasIQ" },
@@ -60,7 +85,7 @@ if (mode) {
       assert.equal(response.status, scenario === "failed-save" ? 503 : scenario === "conflict-save" ? 409 : 201);
       assert.equal(Boolean(response.headers.get("set-cookie")), !["failed-save", "conflict-save"].includes(scenario));
       assert.equal((await fetch(base + "/ready")).status, scenario === "saved" || scenario === "conflict-save" ? 200 : 503);
-      assert.equal(writes, scenario === "degraded" ? 0 : 1);
+      assert.equal(writes, unavailable ? 0 : 1);
       if (scenario === "conflict-save") {
         const duplicate = await fetch(base + "/api/auth/register", {
           method: "POST",

@@ -545,20 +545,20 @@ async function handleRequest(req, res) {
         return;
       }
       const body = await readJsonBody(req);
-      const email = String(body.email ?? "").trim().toLowerCase();
-      const name = String(body.name ?? "").trim().slice(0, 80);
-      const password = String(body.password ?? "");
-      const workspaceName = String(body.workspace_name ?? "").trim().slice(0, 100);
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || name.length < 2 || password.length < 8) {
-        sendJson(res, 400, { error: { code: "INVALID_REGISTRATION", message: "Valid name, email, and 8+ character password required." } });
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const password = typeof body.password === "string" ? body.password : "";
+      const workspaceName = typeof body.workspace_name === "string" ? body.workspace_name.trim() : "";
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || name.length < 2 || name.length > 80 || password.length < 8 || password.length > 1024) {
+        sendJson(res, 400, { error: { code: "INVALID_REGISTRATION", message: "Enter a valid email, a name of 2–80 characters, and a password of 8–1024 characters." } });
         return;
       }
       if (users.has(email)) {
         sendJson(res, 409, { error: { code: "ACCOUNT_EXISTS", message: "An account with this email already exists." } });
         return;
       }
-      if (workspaceName.length < 2) {
-        sendJson(res, 400, { error: { code: "INVALID_WORKSPACE", message: "Business workspace name must contain at least 2 characters." } });
+      if (workspaceName.length < 2 || workspaceName.length > 100) {
+        sendJson(res, 400, { error: { code: "INVALID_WORKSPACE", message: "Workspace name must contain 2–100 characters." } });
         return;
       }
       const workspaceId = `org_${crypto.randomUUID().slice(0, 10)}`;

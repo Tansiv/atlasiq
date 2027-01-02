@@ -2,6 +2,11 @@
 
 ## Done
 
+- Matched registration to the sign-in reference with a shared split card, first and last name fields, an account-specific hero, three auth typography sizes, and reduced-motion-aware depth and form transitions. Kept workspace naming because registration provisions a workspace.
+- Audited tracked source, deployment configuration, database migrations, tests, and local tooling. Removed unused authentication styles and empty legacy directories. The only repository skill is Impeccable, which is in active use.
+- Kept hashed asset requests off the persistence queue, validated Supabase snapshot revisions, and rejected malformed registration field types and lengths. Limited browser referrers to the same origin.
+- Live Supabase connectivity and deployed migration state remain unverified. Persistence regressions use a local PostgREST fixture, including failed saves and concurrent updates.
+
 - Refined the midnight-navy sign-in canvas and centered 1080px card. The desktop grid keeps both panels equal as content changes, and at 900px and below the form leads a narrower stacked card. The sign-in surface stays dark, and its appearance control sets the workspace preference. Improved placeholder contrast and checkbox visibility, reduced decorative motion when requested, and removed the placeholder settings action.
 
 - Added revision-checked Supabase snapshot writes and conflict recovery so stale API processes reload the committed state and receive a retryable conflict instead of silently overwriting newer data. Added the required additive CAS migration; it has not yet been applied to a live Supabase project.
