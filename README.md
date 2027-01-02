@@ -139,6 +139,8 @@ deploy/                      Container and Nginx templates
 
 ## Frontend design system
 
+Sign-in, account creation and invitation acceptance share a dark split layout with a glass-loop illustration. At 900px and below, the form comes first. Transparent buttons use a common 44px height, visible keyboard focus and subtle hover and press feedback. Reduced-motion preferences disable movement.
+
 The workspace uses a shared sage-and-ink token system with role identity accents, responsive typography, 44px primary controls, and reduced-motion support. Admin navigation prioritizes access and audit, Analyst navigation prioritizes sources and queries, and Stakeholder navigation prioritizes published reports and questions. Other permitted tools are available under **More workspace tools**. Reports can be read by expanding the original card in place.
 
 See [Frontend design and implementation report](docs/FRONTEND_DESIGN.md) for tokens, component contracts, all ten interaction principles, modified files, and browser-check instructions. Run `npm run check` and `npm test` for strict types, production build, and regressions; this repository has no configured standalone lint script.

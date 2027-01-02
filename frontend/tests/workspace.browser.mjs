@@ -97,6 +97,21 @@ async function session(cookie, route = "overview") {
   const selector = route === "reports" ? ".report-library" : ".role-command-center";
   await until(`location.search === ${JSON.stringify(search)} && Boolean(document.querySelector(${JSON.stringify(selector)})) && !document.querySelector(".loading-workspace")`);
 }
+async function checkAccountButtons() {
+  assert.ok(await evaluate('Boolean(document.querySelector(".login-art"))'));
+  const buttons = await evaluate(`Array.from(document.querySelectorAll(".atlasiq-auth-viewport button"), button => {
+    const style = getComputedStyle(button);
+    return [button.className, style.height, style.width, style.backgroundColor, style.backgroundImage];
+  })`);
+  assert.ok(buttons.length >= 4);
+  for (const [name, height, width, color, image] of buttons) {
+    assert.equal(height, "44px", name);
+    if (/eye-btn|control-btn/.test(name)) assert.equal(width, height, name);
+    assert.equal(color, "rgba(0, 0, 0, 0)", name);
+    assert.equal(image, "none", name);
+  }
+}
+
 async function screenshot(name) {
   await delay(350);
   const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
@@ -187,6 +202,9 @@ try {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await delay(100);
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".atlasiq-ribbon-wrapper")).animationName'), "none");
+  await checkAccountButtons();
+  // Global reduced-motion styles set a duration even when no properties transition.
+  assert.ok(await evaluate('Array.from(document.querySelectorAll(".atlasiq-auth-viewport button")).every(button => getComputedStyle(button).transitionProperty === "none")'));
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const initialAuthTheme = await evaluate("document.documentElement.dataset.theme");
   const authColors = [
@@ -243,6 +261,8 @@ try {
   for (const width of [1440, 820, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: false });
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".atlasiq-primary-btn").getBoundingClientRect().right <= innerWidth'), `Sign-up fits at ${width}px`);
+    await checkAccountButtons();
+    if (width === 1440) await screenshot("create-account-desktop");
   }
   await screenshot("create-account-mobile");
   await evaluate('document.querySelector(".account-link").click()');

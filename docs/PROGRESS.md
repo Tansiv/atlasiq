@@ -2,6 +2,10 @@
 
 ## Done
 
+- Extended the sign-in artwork, typography and fields to registration and invitations. Standardized transparent account buttons at 44px with hover, press, focus and reduced-motion states. Added browser checks and documented UI/UX responsibilities in AGENTS.md.
+
+- Restyled sign-in with the supplied dark grid, split layout, local glass-loop SVG and responsive form. Email authentication and explicit consent remain unchanged. Social sign-in and settings are omitted pending functional integrations.
+
 - Matched registration to the sign-in reference with a shared split card, first and last name fields, an account-specific hero, three auth typography sizes, and reduced-motion-aware depth and form transitions. Kept workspace naming because registration provisions a workspace.
 - Audited tracked source, deployment configuration, database migrations, tests, and local tooling. Removed unused authentication styles and empty legacy directories. The only repository skill is Impeccable, which is in active use.
 - Kept hashed asset requests off the persistence queue, validated Supabase snapshot revisions, and rejected malformed registration field types and lengths. Limited browser referrers to the same origin.

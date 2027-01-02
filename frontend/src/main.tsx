@@ -569,10 +569,13 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
   const isResetRequest = mode === "request-reset";
   const isResetComplete = mode === "complete-reset";
   return (
-    <main className="atlasiq-auth-viewport" aria-labelledby="account-title">
+    <main className="atlasiq-auth-viewport" data-mode={mode} aria-labelledby="account-title">
       <div className="atlasiq-split-card">
         <div className="atlasiq-left-panel">
         <div className="atlasiq-visual-stage" aria-hidden="true">
+          {isLogin || isCreate ? (
+            <div className="atlasiq-ribbon-wrapper login-art" />
+          ) : <>
           <div className="atlasiq-ribbon-wrapper">
             <svg className="atlasiq-ribbon-svg" viewBox="0 0 320 280" fill="none">
               <defs>
@@ -623,6 +626,7 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
           <div className="atlasiq-glow-node n1" />
           <div className="atlasiq-glow-node n2" />
           <div className="atlasiq-glow-node n3" />
+          </>}
         </div>
         <div className="atlasiq-hero-copy">
           <h2 className="atlasiq-hero-headline">
@@ -637,7 +641,11 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
       <div className="atlasiq-right-panel">
         <div className="atlasiq-panel-topbar">
           <div className="atlasiq-logo-mark">
-            <span className="atlasiq-mini-a">A</span>
+            {isLogin || isCreate ? <svg width="30" height="30" viewBox="0 0 30 30" fill="none" aria-hidden="true">
+              <path d="M9 18h12M15 4l11 22" stroke="#3188f6" strokeWidth="5" strokeLinecap="round" />
+              <path d="M3 26 14 4" stroke="#17c9ef" strokeWidth="5" strokeLinecap="round" />
+              <circle cx="23" cy="5" r="4" fill="#17c9ef" />
+            </svg> : <span className="atlasiq-mini-a">A</span>}
             <span className="atlasiq-wordmark">atlasiq</span>
           </div>
           <div className="atlasiq-topbar-controls">
@@ -665,7 +673,7 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
             </h1>
             <p>
               {isLogin
-                ? "Use your work email to open your workspace."
+                ? "Enter your credentials to access your workspace."
                 : isCreate && inviteToken && invitation
                   ? `You’re joining ${invitation.workspace} as ${roleLabels[invitation.role]}.`
                   : isCreate && inviteToken
@@ -722,6 +730,7 @@ function AuthScreen({ onLogin, signedOut, theme, onToggleTheme }: { onLogin: (us
               <div className="atlasiq-input-wrapper">
                 <Mail size={17} className="atlasiq-input-icon" aria-hidden="true" />
                 <input id="account-email" name="email" type="email" autoComplete="email" required placeholder="name@company.com" className="atlasiq-text-input" />
+                {(isLogin || isCreate) && <span className="login-email-badge" aria-hidden="true">Work</span>}
               </div>
             </div>
           )}

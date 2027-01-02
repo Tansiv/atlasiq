@@ -657,3 +657,122 @@ body:has(.atlasiq-auth-viewport) {
   .atlasiq-auth-viewport :is(.atlasiq-ribbon-wrapper, .atlasiq-float-card, .atlasiq-status-dot-pulse) { animation: none; }
   .atlasiq-auth-viewport :is(.atlasiq-control-btn, .atlasiq-text-input) { transition: none; }
 }
+
+/* Sign-in and registration */
+.atlasiq-auth-viewport:is([data-mode="login"], [data-mode="create"]) {
+  --focus: #22d3ee;
+  --auth-detail-size: .875rem;
+  --auth-body-size: .9375rem;
+  --auth-title-size: clamp(1.65rem, 3vw, 2.125rem);
+  background-image:
+    radial-gradient(ellipse at 90% 12%, #206da450, transparent 36%),
+    radial-gradient(ellipse at 10% 90%, #49459259, transparent 38%),
+    linear-gradient(to right, #859ec817 1px, transparent 1px),
+    linear-gradient(to bottom, #859ec817 1px, transparent 1px);
+  background-size: auto, auto, 70px 70px, 70px 70px;
+
+  & .atlasiq-split-card {
+    width: min(100%, max(974px, 75vw));
+    box-shadow: inset 0 0 0 1px #94a3b824, 0 24px 64px #0006;
+  }
+  & .atlasiq-left-panel {
+    background: radial-gradient(ellipse at 65% 33%, #17557999, transparent 42%),
+      radial-gradient(ellipse at 30% 52%, #393d8966, transparent 44%), #0a1020;
+  }
+  & .atlasiq-visual-stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(#94a3b829 1px, transparent 1px),
+      linear-gradient(90deg, #94a3b829 1px, transparent 1px);
+    background-size: 55px 55px;
+    mask-image: radial-gradient(ellipse, black, transparent 72%);
+  }
+  & .login-art {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    background: url("./loginGlass.svg") center / contain no-repeat;
+    filter: drop-shadow(0 0 22px #38bdf842);
+  }
+  & .atlasiq-hero-headline {
+    font-size: clamp(1.65rem, 4vw, 2.75rem);
+    letter-spacing: -.05em;
+    font-weight: 700;
+  }
+  & .atlasiq-cyan-highlight {
+    background: linear-gradient(95deg, #22d3ee, #3881ff);
+    background-clip: text;
+    color: transparent;
+  }
+  & .atlasiq-right-panel {
+    background: radial-gradient(ellipse at top right, #18365588, transparent 62%), #141b2b;
+  }
+  & .atlasiq-wordmark { font-size: 1.375rem; letter-spacing: -.04em; }
+  & .atlasiq-form-container { max-width: none; }
+  & .atlasiq-heading-section h1 { letter-spacing: -.045em; font-weight: 650; }
+  & .atlasiq-auth-form { gap: 18px; }
+  & .atlasiq-field-label { color: #b3c1d5; font-weight: 500; }
+  & .atlasiq-input-icon { color: #a3b2ca; }
+  & .atlasiq-text-input {
+    background: #121c30bf;
+    border-color: #455874;
+    font-weight: 400;
+  }
+  & .atlasiq-text-input:hover { background: #18253ed9; }
+  & .atlasiq-text-input:focus { border-color: #38bdf8; box-shadow: 0 0 0 4px #38bdf824; }
+  & #account-email { padding-right: 66px; }
+  & button {
+    min-height: 44px;
+    background: transparent;
+    box-shadow: none;
+    transition: transform 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  & :is(.atlasiq-eye-btn, .atlasiq-control-btn) {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+  & .atlasiq-eye-btn { right: 1px; }
+  & .atlasiq-primary-btn {
+    height: 44px;
+    border: 1px solid #38bdf8;
+    border-radius: 99px;
+    font-weight: 650;
+  }
+  & .account-switch { margin-top: 22px; padding-top: 6px; }
+  & .account-footer { justify-content: center; }
+  & button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  @media (hover: hover) {
+    & button:enabled:hover { color: #9beaff; transform: translateY(-2px); }
+    & .atlasiq-primary-btn:enabled:hover {
+      border-color: var(--focus);
+      box-shadow: 0 4px 18px #168bff44;
+    }
+  }
+  & button:enabled:active { transform: translateY(1px) scale(.97); }
+  @media (prefers-reduced-motion: reduce) {
+    & button { transition: none; }
+    & button:enabled:is(:hover, :active) { transform: none; }
+  }
+}
+
+.login-email-badge {
+  position: absolute;
+  right: 14px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: #bccbe0;
+  background: #1d2b42;
+  border: 1px solid #30405a;
+  font-size: .75rem;
+  pointer-events: none;
+}
+
+@media (min-width: 901px) {
+  :is([data-mode="login"], [data-mode="create"]) .atlasiq-split-card { min-height: 748px; }
+  :is([data-mode="login"], [data-mode="create"]) :is(.atlasiq-left-panel, .atlasiq-right-panel) { padding: 42px; }
+}
+@media (max-width: 900px) {
+  :is([data-mode="login"], [data-mode="create"]) .login-art { max-width: 230px; }
+}

@@ -2,7 +2,9 @@
 
 ## Account access
 
-Sign-in, registration, and invitations share `AuthScreen` and submit through the existing mode-specific API paths. The previous screen repeated the account switch and rotated product previews beside the form. The redesigned desktop layout pairs a static product panel with the form. Narrow viewports show the form, theme control, and legal links in a single column.
+Sign-in, registration and invitation acceptance share `AuthScreen` and keep their mode-specific API paths. The desktop card pairs the local `loginGlass.svg` illustration with the form. At 900px and below, the form, theme control and legal links precede the artwork. Registration retains workspace naming and explicit consent.
+
+In `frontend/src/accountAccess.css`, login and create modes share transparent buttons. Submit buttons span the form with a cyan outline. Icon buttons measure 44 × 44px. Text actions fit their labels with a minimum height of 44px. Hover raises buttons 2px on hover-capable devices. Pressing moves them down 1px and scales them to 97%. Transitions take 160ms. Reduced motion disables these transitions and transforms while preserving keyboard focus outlines.
 
 Each field has a persistent label. Registration displays its password minimum beside the field. The single account switch moves focus to the new heading and resets the previous mode’s password visibility and recovery disclosure. Native validation, consent, and server errors retain their existing behavior. Entrance and control motion follow the system reduced-motion preference.
 
