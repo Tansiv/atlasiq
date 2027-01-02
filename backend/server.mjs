@@ -83,7 +83,6 @@ const knowledgeDocuments = new Map();
 const assignments = new Map();
 const savedAnalyses = new Map();
 const passwordResetTokens = new Map();
-const ALL_CAPABILITIES = new Set(Object.values(ROLE_CAPABILITIES).flatMap((capabilities) => [...capabilities]));
 let stateDirty = false;
 let requestQueue = Promise.resolve();
 let committedState = null;
@@ -232,7 +231,7 @@ function publicUser(u) {
     name: u.name,
     role: u.role,
     role_meta: ROLE_META[u.role],
-    capabilities: [...(u.role === "admin" ? ALL_CAPABILITIES : ROLE_CAPABILITIES[u.role] ?? [])],
+    capabilities: [...(ROLE_CAPABILITIES[u.role] ?? [])],
     portal: ROLE_PORTAL[u.role] ?? ROLE_PORTAL.stakeholder,
     created_at: u.created_at,
     avatar_url: u.avatar_url ?? "",
@@ -515,7 +514,7 @@ function requireCap(req, res, cap) {
     sendJson(res, 401, { error: { code: "UNAUTHENTICATED", message: "Please sign in first." } });
     return null;
   }
-  if (auth.user.role !== "admin" && !ROLE_CAPABILITIES[auth.user.role]?.has(cap)) {
+  if (!ROLE_CAPABILITIES[auth.user.role]?.has(cap)) {
     addAudit(auth.user, `denied:${cap}`, "api", res.assistant?.route ?? req.url ?? "", "denied");
     sendJson(res, 403, { error: { code: "FORBIDDEN", message: `Role '${auth.user.role}' cannot perform '${cap}'.` } });
     return null;
@@ -1462,7 +1461,8 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
       const user = requireCap(req, res, "report:generate");
       if (!user) return;
       const report = reports.find((entry) => entry.id === reportVersionMatch[1] && entry.workspace_id === user.workspace_id);
-      if (!report || (user.role !== "admin" && report.author_id !== user.id && report.author_email !== user.email)) {
+      const isOwner = report.author_id ? report.author_id === user.id : report.author_email === user.email;
+      if (!report || (user.role !== "admin" && !isOwner)) {
         sendJson(res, 404, { error: { code: "REPORT_NOT_FOUND", message: "Report not found." } });
         return;
       }
@@ -1532,7 +1532,8 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
       const user = requireCap(req, res, "report:generate");
       if (!user) return;
       const report = reports.find((entry) => entry.id === reportMatch[1] && entry.workspace_id === user.workspace_id);
-      if (!report || (user.role !== "admin" && report.author_id !== user.id && report.author_email !== user.email)) {
+      const isOwner = report.author_id ? report.author_id === user.id : report.author_email === user.email;
+      if (!report || (user.role !== "admin" && !isOwner)) {
         sendJson(res, 404, { error: { code: "REPORT_NOT_FOUND", message: "Report not found." } });
         return;
       }

@@ -116,16 +116,22 @@ export const ROLE_META = {
 // default experience that the frontend can render after /api/auth/me.
 export const ROLE_PORTAL = {
   admin: {
+    portal_id: "admin",
+    portal_label: "Admin Portal",
     default_view: "overview",
     navigation: ["overview", "catalog", "sql", "reports", "assistant", "team", "audit"],
     workflows: ["govern_access", "monitor_workspace", "review_audit"],
   },
   analyst: {
+    portal_id: "analyst",
+    portal_label: "Analyst Workspace",
     default_view: "overview",
     navigation: ["overview", "catalog", "sql", "reports", "assistant"],
     workflows: ["prepare_data", "validate_metrics", "publish_report"],
   },
   stakeholder: {
+    portal_id: "stakeholder",
+    portal_label: "Stakeholder Portal",
     default_view: "overview",
     navigation: ["overview", "reports", "assistant"],
     workflows: ["read_brief", "ask_question", "share_decision_context"],

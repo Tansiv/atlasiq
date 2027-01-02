@@ -2,6 +2,8 @@
 
 ## Done
 
+- Removed the `ALL_CAPABILITIES` / `admin` wildcard bypass in `backend/server.mjs` so authorization always evaluates `ROLE_CAPABILITIES[user.role]`, tightened report ownership checks to prefer immutable `report.author_id`, and added explicit `portal_id` / `portal_label` metadata to `ROLE_PORTAL` in `backend/config.mjs`. Confirmed `dataset:restore` remains Admin-only per existing E2E security regression. Verified with `npm run lint` (0 errors, 7 warnings), `npm run check`, and all 14 E2E tests.
+
 - Added context-aware `suggestedFollowUps` to the PostgreSQL reporting assistant (`backend/lib/assistant.mjs`) and optional rendering in `frontend/src/AssistantArtifacts.tsx` without altering the strict `assistantOutput` contract.
 - Added L2 vector normalization (`normalizeVector`) and `embedding_dimensions` persistence to `backend/lib/rag.mjs` for safer Gemini embeddings indexing.
 - Added shared radius and section-spacing design tokens (`--radius-sm`, `--radius-md`, `--radius-lg`, `--space-section`) in `frontend/src/theme.css` and refined banner spacing, elevation, and typography in `frontend/src/executiveDashboard.css`.
