@@ -1,0 +1,14 @@
+.assistant-reporting-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; padding: .75rem 1rem; }
+.assistant-reporting-controls label { flex: 1 1 9rem; min-width: 0; display: grid; gap: .25rem; }
+.assistant-reporting-controls :is(input, select) { min-width: 0; min-height: 44px; }
+.assistant-reporting-context { width: 100%; overflow-wrap: anywhere; }
+.assistant-artifacts { min-width: 0; overflow-wrap: anywhere; display: grid; gap: .75rem; }
+.assistant-artifacts ul { margin: .25rem 0; padding-inline-start: 1.25rem; }
+.assistant-code pre, .assistant-table { max-width: 100%; overflow: auto; }
+.assistant-code pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-figure { min-width: 0; margin: 0; }
+.assistant-figure figcaption { font-weight: 700; margin-block-end: .5rem; }
+.assistant-chart { width: 100%; min-width: 0; height: 240px; }
+.assistant-table table { width: 100%; }
+.assistant-table :is(td, th) { padding: .3rem; text-align: start; }
+.assistant-message > .message-bubble:has(.assistant-artifacts) { width: min(90%, 600px); min-width: 0; }

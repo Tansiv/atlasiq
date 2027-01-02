@@ -15,6 +15,7 @@ AtlasIQ is a role-aware business intelligence workspace for small teams that nee
 - Use the bounded read-only SQL studio for filters, grouping, sorting, and `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX` aggregates.
 - Review deterministic role-aware insights and publish reports with evidence identifiers.
 - Ask questions about verified summaries. When Gemini is configured, it receives summary and report context rather than raw dataset rows.
+- Ask the PostgreSQL reporting assistant for analyst, scientist, or mentor guidance, verified query previews, and copyable SQL and Python examples.
 - Add workspace knowledge notes for RAG. With Gemini configured, AtlasIQ embeds and retrieves relevant chunks; without a provider key, it uses workspace-scoped keyword retrieval.
 
 The analytics are useful for operational exploration and reporting. They are not a spreadsheet formula engine, a general SQL database, or a substitute for validating business definitions and source data.
@@ -36,6 +37,26 @@ Each session receives a server-defined portal contract through `/api/auth/me`. T
 Admins create assignments in Team & access. Analysts can view and update their assigned work on Overview.
 
 Analysts and Admins can save and reload analysis settings from dataset inspection. Settings are private to the user and tied to the dataset revision. They survive restart when Supabase persistence is configured.
+
+### PostgreSQL reporting assistant
+
+Review [AI security controls](docs/ai-security-controls.md) for data classification, request limits, audit events and deployment checks.
+
+To enable the reporting source for one workspace, set these variables on the Node API:
+
+| Variable | Value |
+| --- | --- |
+| `GEMINI_API_KEY` | Google AI Studio API key |
+| `GEMINI_MODEL` | Optional structured-output-capable model. Defaults to `gemini-2.5-flash`. |
+| `ASSISTANT_DATABASE_URL` | Connection URL for the dedicated reporting login. Require certificate verification for remote connections. |
+| `ASSISTANT_DATABASE_SCHEMA` | Reporting schema containing the approved tables or materialized views |
+| `ASSISTANT_WORKSPACE_ID` | The AtlasIQ workspace ID authorized to use this reporting source |
+
+Use an isolated reporting database with a non-owner login that can connect, use the reporting schema, and select only the data approved for that workspace. Effective grants include permissions inherited through other roles and `PUBLIC`. Do not grant temporary-table access, schema creation, write access, or access to application schemas, foreign servers, or custom routines that can have side effects. The SQL validator limits accepted syntax. Database grants enforce data access.
+
+Admins and Analysts in the configured workspace can open **Assistant** and choose **PostgreSQL reporting**, a role, and optional table and equality filter. A selected table narrows model metadata. Active filters are guidance for generated SQL, so check the predicates in the copyable query. Gemini receives bounded metadata and filter values. PostgreSQL previews run in read-only transactions with a 2.5-second statement timeout and up to 100 returned rows. Chart values come from those query results. Python is available for copying.
+
+`GET /api/assistant` lists reporting tables. `POST /api/assistant` accepts `question`, `role`, optional `table`, and optional `activeFilters` containing `{ column, value }` entries. Responses include safe per-query statuses and chart previews. Planner estimates in model context are approximate. Workspace evidence Q&A remains available through its existing source.
 
 ## Architecture
 

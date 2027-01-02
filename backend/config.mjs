@@ -31,6 +31,9 @@ export const CONFIG = {
   PERSISTENCE_REQUIRED: String(process.env.PERSISTENCE_REQUIRED ?? "").toLowerCase() === "true"
     || process.env.NODE_ENV === "production",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "",
+  ASSISTANT_DATABASE_URL: process.env.ASSISTANT_DATABASE_URL ?? "",
+  ASSISTANT_DATABASE_SCHEMA: process.env.ASSISTANT_DATABASE_SCHEMA ?? "",
+  ASSISTANT_WORKSPACE_ID: process.env.ASSISTANT_WORKSPACE_ID ?? "",
   GEMINI_MODEL: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
   GEMINI_EMBEDDING_MODEL: process.env.GEMINI_EMBEDDING_MODEL ?? "gemini-embedding-001",
   RESEND_API_KEY: process.env.RESEND_API_KEY ?? "",

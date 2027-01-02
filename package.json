@@ -12,9 +12,9 @@
     "api:dev": "node --watch backend/server.mjs",
     "dev": "vite --config frontend/vite.config.ts",
     "build": "tsc -b frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
-    "test": "npm run build && node frontend/tests/profileValidation.test.mjs && node frontend/tests/workspaceModel.test.mjs && node frontend/tests/executiveDashboardModel.test.mjs && node backend/tests/avatar.test.mjs && node backend/tests/enterpriseAnalytics.test.mjs && node backend/tests/ingestion.test.mjs && node backend/tests/auditRegression.test.mjs && node backend/tests/ragEvaluation.test.mjs && node backend/tests/persistence.test.mjs && node backend/tests/passwordReset.test.mjs && node backend/tests/e2e.test.mjs",
+    "test": "npm run build && vitest run backend/tests/assistant.test.mjs && node frontend/tests/profileValidation.test.mjs && node frontend/tests/workspaceModel.test.mjs && node frontend/tests/executiveDashboardModel.test.mjs && node backend/tests/avatar.test.mjs && node backend/tests/enterpriseAnalytics.test.mjs && node backend/tests/ingestion.test.mjs && node backend/tests/auditRegression.test.mjs && node backend/tests/ragEvaluation.test.mjs && node backend/tests/persistence.test.mjs && node backend/tests/passwordReset.test.mjs && node backend/tests/e2e.test.mjs",
     "test:browser": "node frontend/tests/workspace.browser.mjs",
-    "check": "node --check backend/server.mjs && node --check backend/lib/avatar.mjs && node --check backend/lib/emailDelivery.mjs && tsc -b frontend/tsconfig.json"
+    "check": "node --check backend/server.mjs && node --check backend/lib/avatar.mjs && node --check backend/lib/emailDelivery.mjs && node --check backend/lib/assistantSecurity.mjs && node --check backend/lib/assistant.mjs && node --check backend/lib/assistantContract.mjs && node --check backend/lib/assistantPostgres.mjs && tsc -b frontend/tsconfig.json"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
@@ -26,12 +26,14 @@
     "hyparquet": "^1.35.3",
     "lucide-react": "^0.468.0",
     "pdfjs-dist": "^4.10.38",
+    "pg": "^8.21.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^3.11.3",
     "sql.js": "^1.17.0",
     "yaml": "^2.9.1",
-    "yauzl": "^3.4.0"
+    "yauzl": "^3.4.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
@@ -41,6 +43,7 @@
     "pdfkit": "^0.21.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
+    "vitest": "3.2.6",
     "yazl": "^3.3.1"
   },
   "license": "MIT"

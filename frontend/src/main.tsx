@@ -1,4 +1,5 @@
 import { ChartPaint } from "./components/ChartPaint";
+import { AssistantArtifacts, assistantRoles, type AssistantResult, type AssistantRole, type ReportingRequest, type ReportingSource } from "./AssistantArtifacts";
 import { SearchField } from "./components/SearchField";
 import { AnimatedButton } from "./components/motion/AnimatedButton";
 import { ChangeEvent, FormEvent, lazy, ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -36,6 +37,7 @@ type PortalContract = {
   workflows: string[];
 };
 type User = {
+  postgres_assistant?: boolean;
   id: string;
   email: string;
   name: string;
@@ -158,7 +160,7 @@ type QueryResult = { columns: string[]; rows: Record<string, unknown>[]; row_cou
 type TeamMember = Pick<User, "id" | "name" | "email" | "role">;
 type AuditEvent = { id: string; ts: string; actor_email: string; actor_role: string; action: string; entity_id: string; status: string };
 type ChatSource = { type: "dataset" | "report" | "knowledge"; id: string; title: string; source?: string; evidence_id?: string; chunk_id?: string };
-type ChatMessage = { role: "user" | "assistant"; text: string; mode?: string; evidence?: string; sources?: ChatSource[] };
+type ChatMessage = { role: "user" | "assistant"; text: string; mode?: string; evidence?: string; sources?: ChatSource[]; result?: AssistantResult };
 type KnowledgeDocument = { id: string; title: string; source: string; created_at: string; chunk_count: number };
 type DatasetSortKey = "name" | "format" | "row_count" | "column_count" | "quality" | "created_at";
 type SortDirection = "asc" | "desc";
@@ -1241,9 +1243,10 @@ function ReportsView({ reports, user, hasDatasets, onGenerate, onGenerateDraft, 
   </div>;
 }
 
-function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge, userName, onClear }: {
+function Assistant({ role, messages, onAsk, busy, hasData, datasetName, postgresAvailable, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge, userName, onClear }: {
   role: Role;
-  messages: ChatMessage[]; onAsk: (question: string) => void; busy: boolean; hasData: boolean; canUpload: boolean;
+  messages: ChatMessage[]; onAsk: (question: string, reporting?: ReportingRequest) => void; busy: boolean; hasData: boolean; canUpload: boolean;
+  datasetName?: string; postgresAvailable: boolean;
   knowledgeDocuments: KnowledgeDocument[]; canManageKnowledge: boolean; onOpenCatalog: () => void;
   onAddKnowledge: (document: { title: string; source: string; content: string }) => Promise<boolean>;
   onDeleteKnowledge: (id: string) => void;
@@ -1251,11 +1254,38 @@ function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeD
 }) {
   const [question, setQuestion] = useState("");
   const [assistantConsent, setAssistantConsent] = useState(false);
+  const [reporting, setReporting] = useState(postgresAvailable && !hasData);
+  const [reportingRole, setReportingRole] = useState<AssistantRole>("auto");
+  const [source, setSource] = useState<ReportingSource | null>(null);
+  const [sourceError, setSourceError] = useState("");
+  const [sourceRetry, setSourceRetry] = useState(0);
+  const [table, setTable] = useState("");
+  const [filterColumn, setFilterColumn] = useState("");
+  const [filterValue, setFilterValue] = useState("");
+  const useReporting = postgresAvailable && reporting;
+  useEffect(() => {
+    if (!useReporting) return;
+    const controller = new AbortController();
+    void api<ReportingSource>("/api/assistant", { signal: controller.signal })
+      .then(setSource)
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setSourceError(error instanceof Error ? error.message : "Could not load reporting tables.");
+      });
+    return () => controller.abort();
+  }, [useReporting, sourceRetry]);
   const experience = assistantExperience[role];
-  const send = (event: FormEvent) => { event.preventDefault(); if (!assistantConsent || !question.trim() || busy) return; onAsk(question.trim()); setQuestion(""); };
+  const activeFilters = table && filterColumn.trim() && filterValue ? [{ column: filterColumn.trim(), value: filterValue }] : [];
+  const ready = !useReporting || Boolean(source && (!table || Boolean(filterColumn.trim()) === Boolean(filterValue)));
+  const submitQuestion = (value: string) => onAsk(value, useReporting ? { role: reportingRole, table: table || undefined, activeFilters } : undefined);
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    if (!assistantConsent || !question.trim() || busy || !ready) return;
+    submitQuestion(question.trim());
+    setQuestion("");
+  };
   return <div className="page-enter assistant-page">
     <div className="page-title-row"><div><p className="overline">{experience.eyebrow}</p><h1>{experience.heading}</h1><p className="page-lede">{experience.lede}</p></div><span className="ai-ready"><span /> {busy ? experience.busy : experience.scope}</span></div>
-    {hasData ? <div className="assistant-layout">
+    {hasData || postgresAvailable ? <div className="assistant-layout">
       <section className={`surface-card conversation ${busy ? "conversation-busy" : ""}`}>
         <div className="conversation-header"><span className="ai-avatar"><Sparkles size={17} /></span><div><b>{experience.title}</b><small>{experience.subhead}</small></div>{messages.length > 0 && <button className="icon-quiet" onClick={onClear} disabled={busy} aria-label="Start a new conversation" title="New conversation"><X size={15} /></button>}<span className="online-indicator" data-busy={busy}><i /> {busy ? "Working" : "Ready"}</span></div>
         <div className="message-list" aria-live="polite">
@@ -1264,6 +1294,7 @@ function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeD
             {message.role === "assistant" && <span className="message-avatar"><Bot size={16} /></span>}
             <div className="message-bubble">
               <p>{message.role === "assistant" ? <RevealedAnswer text={message.text} /> : message.text}</p>
+              {message.result && <AssistantArtifacts result={message.result} />}
               {message.evidence && <small><ShieldCheck size={12} /> Evidence {message.evidence} · {message.mode === "gemini-generate-content" ? "Live LLM" : message.mode === "evidence-summary" ? "Evidence-only" : "RAG-assisted"}</small>}
               {!!message.sources?.length && <details className="assistant-sources">
                 <summary>Sources and evidence ({message.sources.length})</summary>
@@ -1277,13 +1308,37 @@ function Assistant({ role, messages, onAsk, busy, hasData, canUpload, knowledgeD
           </div>)}
           {busy && <div className="thinking"><span /><span /><span /> {experience.busy}</div>}
         </div>
-        {!busy && (!messages.length || messages.at(-1)?.role === "assistant") && <div className="suggestion-row">{experience.suggestions.map((suggestion) => <button key={suggestion} disabled={!assistantConsent} onClick={() => onAsk(suggestion)}>{suggestion}<ArrowRight size={13} /></button>)}</div>}
+        {!useReporting && !busy && (!messages.length || messages.at(-1)?.role === "assistant") && <div className="suggestion-row">{experience.suggestions.map((suggestion) => <button key={suggestion} disabled={!assistantConsent} onClick={() => submitQuestion(suggestion)}>{suggestion}<ArrowRight size={13} /></button>)}</div>}
+        <div className="assistant-reporting-controls">
+          {postgresAvailable && hasData && <label>Source<select value={useReporting ? "postgres" : "workspace"} disabled={busy}
+            onChange={(event) => { setSourceError(""); setReporting(event.target.value === "postgres"); }}>
+            <option value="workspace">Workspace evidence</option><option value="postgres">PostgreSQL</option>
+          </select></label>}
+          {useReporting && <>
+            <label>Assistant role<select value={reportingRole} disabled={busy} onChange={(event) => setReportingRole(event.target.value as AssistantRole)}>
+              {Object.entries(assistantRoles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select></label>
+            <label>Reporting table<select value={table} disabled={busy || !source} onChange={(event) => {
+              setTable(event.target.value); setFilterColumn(""); setFilterValue("");
+            }}><option value="">All available tables</option>{source?.tables.map((name) => <option key={name}>{name}</option>)}</select></label>
+            {table && <>
+              <label>Filter column<input value={filterColumn} maxLength={63} disabled={busy} onChange={(event) => setFilterColumn(event.target.value)} /></label>
+              <label>Equals<input value={filterValue} maxLength={1000} disabled={busy} onChange={(event) => setFilterValue(event.target.value)} /></label>
+            </>}
+            {!source && !sourceError && <small role="status">Loading reporting tables…</small>}
+            {sourceError && <div role="alert">{sourceError} <button type="button" onClick={() => { setSourceError(""); setSourceRetry((attempt) => attempt + 1); }}>Retry</button></div>}
+          </>}
+          <div className="assistant-reporting-context">
+            <small className="ai-ready">{useReporting ? source ? `${source.schema}${table ? `.${table}` : ""}` : "PostgreSQL reporting" : datasetName ?? "Workspace evidence"}</small>
+            {useReporting && <small> {activeFilters.length ? `Active filter · ${activeFilters[0].column} = ${activeFilters[0].value}` : "No active filters"}</small>}
+          </div>
+        </div>
         <label className="consent-checkbox assistant-consent">
           <input type="checkbox" checked={assistantConsent} onChange={(event) => setAssistantConsent(event.target.checked)} />
           <span>I consent to this question and permitted workspace context being processed, including Gemini processing only when configured. Review the <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
         </label>
-        <form className="message-compose" onSubmit={send}><input aria-label={`Ask the ${roleLabels[role]} assistant`} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={experience.placeholder} maxLength={1000} /><AnimatedButton variant="primary" className="send-button" icon={Send} loading={busy} disabled={!assistantConsent || !question.trim()} aria-label="Send question" /></form>
-        <p className="ai-disclaimer"><LockKeyhole size={12} /> Raw dataset rows are not sent to the LLM. Retrieved workspace notes may be sent when Gemini is configured. Check answers against cited evidence.</p>
+        <form className="message-compose" onSubmit={send}><input aria-label={`Ask the ${roleLabels[role]} assistant`} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={experience.placeholder} maxLength={1000} /><AnimatedButton variant="primary" className="send-button" icon={Send} loading={busy} disabled={!assistantConsent || !question.trim() || !ready} aria-label="Send question" /></form>
+        <p className="ai-disclaimer"><LockKeyhole size={12} /> {useReporting ? "Keep personal data and credentials out of questions and filters. Gemini receives masked metadata and filter values. Check query predicates before using results." : "Raw dataset rows are not sent to the LLM. Retrieved workspace notes may be sent when Gemini is configured. Check answers against cited evidence."}</p>
       </section>
       <aside className="assistant-side">
         <div className="surface-card assistant-note"><span className="note-sparkle"><Sparkles size={16} /></span><p className="overline">YOUR {roleLabels[role].toUpperCase()} VIEW</p><h3>Evidence first.<br />Words second.</h3><p>Core metrics are calculated by AtlasIQ. Answers are tailored to your role and use only the verified summaries and source context available to this workspace.</p><div className="note-divider" /><div className="note-step"><span>01</span><p><b>Metrics are computed</b><small>By the workspace analytics engine</small></p><Check size={15} /></div><div className="note-step"><span>02</span><p><b>Answers stay in scope</b><small>With evidence IDs and role-aware context</small></p><Check size={15} /></div></div>
@@ -2001,13 +2056,18 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
     }, "Combined dataset created.");
   };
 
-  const ask = (question: string) => {
-    const history = messages.slice(-6).map(({ role, text }) => ({ role, text }));
-    setMessages((existing) => [...existing, { role: "user", text: question }]);
+  const ask = (question: string, reporting?: ReportingRequest) => {
+    const history = messages.filter((message) => !message.result && message.mode !== "postgres-question").slice(-6).map(({ role, text }) => ({ role, text: text.slice(0, 2000) }));
+    setMessages((existing) => [...existing, { role: "user", text: question, mode: reporting ? "postgres-question" : undefined }]);
     setActionBusy(true);
     setError("");
-    void api<{ answer: string; mode: string; evidence_id: string; sources: ChatSource[] }>("/api/assistant/ask", { method: "POST", body: JSON.stringify({ question, dataset_id: activeDatasetId || undefined, history }) })
-      .then((response) => setMessages((existing) => [...existing, { role: "assistant", text: response.answer, mode: response.mode, evidence: response.evidence_id, sources: response.sources }]))
+    const request = reporting
+      ? api<AssistantResult>("/api/assistant", { method: "POST", body: JSON.stringify({ question, ...reporting }) })
+          .then((result): ChatMessage => ({ role: "assistant", text: result.executiveSummary, result }))
+      : api<{ answer: string; mode: string; evidence_id: string; sources: ChatSource[] }>("/api/assistant/ask", { method: "POST", body: JSON.stringify({ question, dataset_id: activeDatasetId || undefined, history }) })
+          .then((response): ChatMessage => ({ role: "assistant", text: response.answer, mode: response.mode, evidence: response.evidence_id, sources: response.sources }));
+    void request
+      .then((message) => setMessages((existing) => [...existing, message]))
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Assistant could not answer."))
       .finally(() => setActionBusy(false));
   };
@@ -2057,7 +2117,7 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
     if (view === "catalog" && showTrash) return <TrashView datasets={trashDatasets.filter(dataset => !deletingIds.includes(dataset.id))} user={user} onRestore={restoreDataset} onPurge={(id, name) => openDeleteConfirm(id, name, true)} onBack={() => setShowTrash(false)} busy={actionBusy} />;
     if (view === "catalog") return <Catalog datasets={datasets.filter(dataset => !deletingIds.includes(dataset.id))} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} onDelete={(id, name) => openDeleteConfirm(id, name, false)} onDeleteMany={openBulkDeleteConfirm} onOpenTrash={() => { void loadTrash(); setShowTrash(true); }} trashCount={trashDatasets.length} busy={actionBusy} />;
     if (view === "reports") return <ReportsView reports={reports} user={user} hasDatasets={datasets.length > 0} onGenerate={() => generateReport("published")} onGenerateDraft={() => generateReport("draft")} onSaveDraft={saveReportDraft} onPublishDraft={publishReportDraft} onSetStatus={setReportStatus} onPublishVersion={publishReportVersion} busy={actionBusy} onDownload={downloadReport} />;
-    if (view === "assistant") return <Assistant role={user.role} messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} userName={user.name} onClear={() => setMessages([])} />;
+    if (view === "assistant") return <Assistant role={user.role} messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} datasetName={insight?.dataset_name} postgresAvailable={Boolean(user.postgres_assistant)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} userName={user.name} onClear={() => setMessages([])} />;
     if (view === "profile") return <ProfileView user={user} theme={theme} onToggleTheme={onToggleTheme} onSaved={onUserUpdated} />;
     if (view === "sql" && can(user, "sql:execute")) return <QueryStudio datasets={datasets} result={queryResult} onRun={runQuery} onExport={exportQuery} busy={actionBusy} />;
     if (view === "team" && can(user, "users:manage")) return <><Team members={members} user={user} onRoleChange={updateRole} busy={busyMember} onNotify={notify} /><Assignments members={members} /></>;

@@ -1,3 +1,4 @@
+import { recordUsage, redact } from "./assistantSecurity.mjs";
 import crypto from "node:crypto";
 import { CONFIG } from "../config.mjs";
 
@@ -28,6 +29,7 @@ async function geminiRequest(model, body, signal) {
   });
   if (!response.ok) throw new Error(`Embedding provider returned HTTP ${response.status}.`);
   const payload = await response.json();
+  recordUsage(payload);
   const vector = payload.embedding?.values;
   if (!Array.isArray(vector) || vector.length < 8 || vector.length > 8192 || vector.some((value) => !Number.isFinite(value))) {
     throw new Error("Embedding provider returned an invalid vector.");
@@ -39,7 +41,7 @@ export async function embedText(text, taskType, signal = AbortSignal.timeout(CON
   if (!CONFIG.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is required for live RAG embeddings.");
   return geminiRequest(CONFIG.GEMINI_EMBEDDING_MODEL, {
     model: `models/${CONFIG.GEMINI_EMBEDDING_MODEL}`,
-    content: { parts: [{ text: normalized(text).slice(0, MAX_CHUNK_CHARS) }] },
+    content: { parts: [{ text: redact(normalized(text)).slice(0, MAX_CHUNK_CHARS) }] },
     taskType,
   }, signal);
 }

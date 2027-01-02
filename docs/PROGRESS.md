@@ -2,6 +2,10 @@
 
 ## Done
 
+- Hardened assistant and knowledge requests with scoped SQL projections, masked provider context and responses, structured request events, strict JSON and tenant quotas. See [AI controls](ai-security-controls.md) for release checks and infrastructure dependencies.
+
+- Added the workspace-scoped PostgreSQL reporting assistant with Gemini role selection, bounded schema context, structured responses, read-only SQL previews, and accessible chart data. Live PostgreSQL and Google AI Studio verification requires a configured reporting workspace.
+
 - Extended the sign-in artwork, typography and fields to registration and invitations. Standardized transparent account buttons at 44px with hover, press, focus and reduced-motion states. Added browser checks and documented UI/UX responsibilities in AGENTS.md.
 
 - Restyled sign-in with the supplied dark grid, split layout, local glass-loop SVG and responsive form. Email authentication and explicit consent remain unchanged. Social sign-in and settings are omitted pending functional integrations.

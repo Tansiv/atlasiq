@@ -20,13 +20,12 @@ globalThis.fetch = async (input, init) => {
     if (!roleGuidance.includes("workspace Admin")) {
       return Response.json({ error: "Missing session-role guidance." }, { status: 400 });
     }
-    const prompt = JSON.parse(request.contents[0].parts[0].text);
-    const context = prompt.evidence.knowledge_context[0];
+    const context = JSON.parse(request.contents[0].parts[1].text.slice(7, -8)).knowledge_context[0];
     return Response.json({
-      candidates: [{
+      candidates: [{ finishReason: "STOP",
         content: {
           parts: [{
-            text: `Grounded in ${context.title}: ${context.text}. generation attempt ${generationAttempts}.`,
+            text: JSON.stringify({ answer: `Grounded in ${context.title}: ${context.text}. generation attempt ${generationAttempts}.` }),
           }],
         },
       }],

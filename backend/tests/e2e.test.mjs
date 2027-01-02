@@ -421,6 +421,15 @@ try {
     assert.equal(insight.status, 200);
     assert.equal(insight.json.metric_name, "revenue");
     assert.ok(insight.json.charts.category_series.some((entry) => entry.label === "Services"));
+    const anonymous = await req("/api/assistant", { method: "POST", body: { question: "Which category?" } });
+    assert.equal(anonymous.status, 401);
+    assert.equal(anonymous.headers.get("cache-control"), "no-store");
+    assert.equal(anonymous.headers.get("x-content-type-options"), "nosniff");
+    assert.ok(anonymous.headers.get("x-request-id"));
+    assert.equal((await req("/api/assistant", { cookie: analystCookie })).status, 403);
+    assert.equal((await req("/api/assistant/ask", {
+      method: "POST", cookie: analystCookie, body: { question: "Which category?", workspace_id: "other" },
+    })).status, 400);
     const categoryAnswer = await req("/api/assistant/ask", {
       method: "POST",
       cookie: adminCookie,

@@ -26,6 +26,8 @@ The top bar and sidebar share the server-provided navigation contract. At mobile
 
 The React 19 application retains its API client, server portal contract, capability guards, and data state in `frontend/src/main.tsx`. This redesign adds no dependencies or API changes. The existing profile and avatar changes are preserved.
 
+The PostgreSQL assistant adds a source, role, and table selector above the consent and question fields. A table filter displays its column and value next to the reporting context badge. Responses show the role used, expandable SQL and Python blocks, and chart previews with expandable data tables. Charts render without animation, and failed or empty queries show their status in place of a preview.
+
 ## Roles and navigation
 
 `workspaceModel.ts` defines the three frequent destinations per role. The server contract and `canView` filter are applied before presenting navigation. Remaining permitted views are in the keyboard-accessible **More workspace tools** disclosure, which opens when a secondary route is active. Authorization continues to live on the server.

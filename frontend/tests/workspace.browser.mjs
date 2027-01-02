@@ -94,7 +94,7 @@ async function session(cookie, route = "overview") {
   await send("Network.setCookie", { name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: base, httpOnly: true, sameSite: "Strict" });
   const search = `?browser-session=${++sequence}`;
   await send("Page.navigate", { url: `${base}/${search}#${route}` });
-  const selector = route === "reports" ? ".report-library" : ".role-command-center";
+  const selector = { reports: ".report-library", assistant: ".assistant-page" }[route] ?? ".role-command-center";
   await until(`location.search === ${JSON.stringify(search)} && Boolean(document.querySelector(${JSON.stringify(selector)})) && !document.querySelector(".loading-workspace")`);
 }
 async function checkAccountButtons() {
@@ -420,6 +420,60 @@ try {
     }
     console.log(`PASS ${role}: primary navigation, 1440/820/390/320 layouts, report expansion`);
   }
+  const reportingFixture = await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    const originalFetch = window.fetch;
+    window.fetch = async (url, init) => {
+      if (url === "/api/auth/me") {
+        const response = await originalFetch(url, init);
+        if (!response.ok) return response;
+        const body = await response.json();
+        return Response.json({ ...body, user: { ...body.user, postgres_assistant: true } });
+      }
+      if (url !== "/api/assistant") return originalFetch(url, init);
+      if (init.method !== "POST") return Response.json({ schema: "reporting", tables: ["orders"] });
+      window.reportingRequest = JSON.parse(init.body);
+      return Response.json({
+        executiveSummary: "Review the order counts.", roleUsed: "scientist", assumptions: [], caveats: [],
+        findings: [], nextSteps: [], pythonSnippets: [],
+        sqlQueries: [{ title: "Orders per team", sql: "SELECT team, COUNT(*) AS total FROM reporting.orders GROUP BY team", status: "verified" }],
+        chartSpecs: [{ type: "bar", title: "Orders by team", xKey: "team", seriesKeys: ["total"], seriesLabels: ["Orders"], rows: [{ team: "North", total: 12 }], status: "ready" }],
+        diagnostics: { schema: "reporting", table: "orders", queryRowLimit: 100 },
+      });
+    };
+  ` });
+  await session(admin.cookie, "assistant");
+  const selectReporting = (label, value) => evaluate(`(() => {
+    const field = Array.from(document.querySelectorAll(".assistant-reporting-controls label"))
+      .find(node => node.firstChild.textContent === ${JSON.stringify(label)}).querySelector("select");
+    field.value = ${JSON.stringify(value)};
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await until('Boolean(document.querySelector(".assistant-reporting-controls select"))');
+  await selectReporting("Source", "postgres");
+  await until('Array.from(document.querySelectorAll(".assistant-reporting-controls option")).some(node => node.value === "orders")');
+  await selectReporting("Assistant role", "scientist");
+  await selectReporting("Reporting table", "orders");
+  await evaluate('document.querySelector(".assistant-reporting-controls input").focus()');
+  await send("Input.insertText", { text: "team" });
+  await evaluate('document.querySelectorAll(".assistant-reporting-controls input")[1].focus()');
+  await send("Input.insertText", { text: "North" });
+  await evaluate('document.querySelector(".assistant-consent input").click(); document.querySelector(".message-compose input").focus()');
+  await send("Input.insertText", { text: "Review the order counts" });
+  await evaluate('document.querySelector(".message-compose").requestSubmit()');
+  await until('Boolean(document.querySelector(".assistant-figure svg"))');
+  assert.deepEqual(await evaluate("window.reportingRequest"), {
+    question: "Review the order counts", role: "scientist", table: "orders", activeFilters: [{ column: "team", value: "North" }],
+  });
+  assert.match(await evaluate('document.querySelector(".assistant-artifacts pre").textContent'), /SELECT team/);
+  assert.match(await evaluate('document.querySelector(".assistant-table tbody").textContent'), /North12/);
+  for (const width of [1440, 390, 320]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await until('document.documentElement.scrollWidth <= window.innerWidth');
+    if (width !== 320) await screenshot(`postgres-assistant-${width}`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await send("Page.removeScriptToEvaluateOnNewDocument", reportingFixture);
+  console.log("PASS PostgreSQL assistant role, table, filter, query and responsive chart (API fixture)");
   await session(admin.cookie);
   await evaluate('[...document.querySelectorAll("button")].find(node => node.textContent.includes("Data catalog")).click()');
   await until('Boolean(document.querySelector(\'button[aria-label="Inspect browser-check.csv"]\'))');
