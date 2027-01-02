@@ -58,13 +58,33 @@ export function makeKnowledgeDocument({ workspaceId, ownerId, title, source, chu
   };
 }
 
+export function normalizeVector(vector) {
+  if (!Array.isArray(vector) || vector.length === 0 || vector.some((value) => !Number.isFinite(value))) {
+    return null;
+  }
+  let normSq = 0;
+  for (let i = 0; i < vector.length; i++) normSq += vector[i] ** 2;
+  const norm = Math.sqrt(normSq);
+  if (!norm) return null;
+  return vector.map((value) => value / norm);
+}
+
 export async function indexDocument(document) {
   const chunks = [];
   const deadline = AbortSignal.timeout(CONFIG.AI_TIMEOUT_MS);
+  let embeddingDimensions = null;
   for (const chunk of document.chunks) {
-    chunks.push({ ...chunk, embedding: await embedText(chunk.text, "RETRIEVAL_DOCUMENT", deadline) });
+    const raw = await embedText(chunk.text, "RETRIEVAL_DOCUMENT", deadline);
+    const embedding = normalizeVector(raw) ?? raw;
+    if (embeddingDimensions === null) embeddingDimensions = embedding.length;
+    chunks.push({ ...chunk, embedding });
   }
-  return { ...document, embedding_model: CONFIG.GEMINI_EMBEDDING_MODEL, chunks };
+  return {
+    ...document,
+    embedding_model: CONFIG.GEMINI_EMBEDDING_MODEL,
+    ...(embeddingDimensions !== null ? { embedding_dimensions: embeddingDimensions } : {}),
+    chunks,
+  };
 }
 
 export function cosineSimilarity(left, right) {

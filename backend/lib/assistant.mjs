@@ -135,6 +135,27 @@ Use empty arrays for unsupported artifacts. Keep result rows narrow and avoid SE
   return answer;
 }
 
+export function buildSuggestedFollowUps(output, context) {
+  const suggestions = [];
+  const primaryTable = context?.tables?.[0];
+  const tableLabel = primaryTable?.name;
+  for (const step of output.nextSteps ?? []) {
+    if (suggestions.length >= 2) break;
+    const trimmed = String(step ?? "").trim();
+    if (trimmed.length >= 8 && trimmed.length <= 140) suggestions.push(trimmed);
+  }
+  if (suggestions.length < 3 && tableLabel) {
+    if (output.roleUsed === "analyst") {
+      suggestions.push(`Check NULL rates and outlier distributions in ${tableLabel}.`);
+    } else if (output.roleUsed === "scientist") {
+      suggestions.push(`Identify potential temporal or target leakage features in ${tableLabel}.`);
+    } else {
+      suggestions.push(`Explain the trade-offs of the metrics proposed for ${tableLabel}.`);
+    }
+  }
+  return suggestions.slice(0, 3);
+}
+
 export async function answerPostgresAssistant(body, user) {
   if (!canUsePostgresAssistant(user)) throw new AssistantError(403, "ASSISTANT_SCOPE", "Reporting access denied.");
   const parsed = assistantInput.safeParse(body);
@@ -177,5 +198,6 @@ export async function answerPostgresAssistant(body, user) {
       return { ...spec, rows, status: rows.length ? "ready" : queryResults[spec.queryIndex].status === "verified" ? "incompatible" : queryResults[spec.queryIndex].status };
     }),
     diagnostics: { schema: context.schema, table: parsed.data.table ?? null, queryRowLimit: 100 },
+    suggestedFollowUps: buildSuggestedFollowUps(output, context),
   });
 }

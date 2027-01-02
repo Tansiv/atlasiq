@@ -2,6 +2,11 @@
 
 ## Done
 
+- Added context-aware `suggestedFollowUps` to the PostgreSQL reporting assistant (`backend/lib/assistant.mjs`) and optional rendering in `frontend/src/AssistantArtifacts.tsx` without altering the strict `assistantOutput` contract.
+- Added L2 vector normalization (`normalizeVector`) and `embedding_dimensions` persistence to `backend/lib/rag.mjs` for safer Gemini embeddings indexing.
+- Added shared radius and section-spacing design tokens (`--radius-sm`, `--radius-md`, `--radius-lg`, `--space-section`) in `frontend/src/theme.css` and refined banner spacing, elevation, and typography in `frontend/src/executiveDashboard.css`.
+- Verified with `npm run lint` (0 errors), `npm run check`, `vite build`, `vitest` (8/8), RAG fixture (3/3), and all 14 API E2E tests.
+
 - Added workspace-scoped upload and deterministic dataset overviews for CSV, TSV, Excel/ODS, JSON/JSONL/NDJSON, and text/log files. Multipart files are staged with cleanup and streamed parsing for text formats; headers are normalized, previews formula-neutralized and redacted, and upload outcomes are audited. Added transfer progress, overview summaries, and an assistant dataset selector. Verified with `npm test`, `npm run check`, and `npm run lint`; manually checked upload preview/import and switching datasets in the browser. The automated browser suite was not run because `CHROME_PATH` is not configured.
 
 - Hardened assistant and knowledge requests with scoped SQL projections, masked provider context and responses, structured request events, strict JSON and tenant quotas. See [AI controls](ai-security-controls.md) for release checks and infrastructure dependencies.

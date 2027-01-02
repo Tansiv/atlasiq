@@ -34,6 +34,7 @@ export type AssistantResult = {
   pythonSnippets: { title: string; code: string }[];
   chartSpecs: Chart[];
   diagnostics: { schema: string; table: string | null; queryRowLimit: number };
+  suggestedFollowUps?: string[];
 };
 
 const statusLabel: Record<string, string> = {
@@ -114,5 +115,11 @@ export function AssistantArtifacts({ result }: { result: AssistantResult }) {
     </div>)}
     {result.pythonSnippets.map((snippet, index) => <CodeBlock key={index} title={snippet.title} code={snippet.code} language="Python" />)}
     {result.chartSpecs.map((spec, index) => <ArtifactChart key={index} spec={spec} />)}
+    {result.suggestedFollowUps && result.suggestedFollowUps.length > 0 && (
+      <section aria-label="Suggested follow-ups">
+        <strong>Suggested follow-ups</strong>
+        <ul>{result.suggestedFollowUps.map((prompt, index) => <li key={index}>{prompt}</li>)}</ul>
+      </section>
+    )}
   </div>;
 }

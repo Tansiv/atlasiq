@@ -49,6 +49,10 @@
   --chart-hover: var(--accent-soft);
   --shadow: 0 2px 5px color-mix(in srgb, var(--shadow-color) 45%, transparent), 0 9px 24px var(--shadow-color);
   --shadow-hover: 0 5px 10px color-mix(in srgb, var(--shadow-color) 55%, transparent), 0 16px 32px var(--shadow-color);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --space-section: 20px;
   --theme-duration: 200ms;
 }
 
