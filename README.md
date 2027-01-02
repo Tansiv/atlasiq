@@ -6,7 +6,7 @@ AtlasIQ is a role-aware business intelligence workspace for small teams that nee
 
 ## Business value
 
-- Ingest CSV/TSV, XLS/XLSX, Parquet, Feather, SQLite/DB, JSON/JSONL, XML, YAML, text/log/Markdown, PDF, and ZIP bundles into the common row-based dataset store.
+- Ingest CSV/TSV, XLS/XLSX/ODS, Parquet, Feather, SQLite/DB, JSON/JSONL/NDJSON, XML, YAML, text/log/Markdown, PDF, and ZIP bundles into the common row-based dataset store.
 - Preview imported worksheets/tables and sample rows, override detected column types, and inspect archetype, missingness, duplicate rows, IQR/Z-score outliers, and candidate join keys.
 - Flatten nested object fields into dot-notation columns and split nested object arrays into related child tables. Excel sheets and SQLite tables import as separate datasets.
 - Normalize data with duplicate removal and whitespace/empty-value cleanup; roles and workspace boundaries apply to uploads and clean operations.
@@ -99,7 +99,7 @@ The official local application URL is `http://127.0.0.1:3000`; `npm start` serve
 
 The test command builds the frontend, exercises every supported ingestion parser using generated fixtures, and runs API end-to-end/security checks. `npm run test:browser` runs the Chromium integration suite after a build when `CHROME_PATH` points to a Chrome/Chromium executable. The check command validates backend module syntax and performs the strict frontend TypeScript check.
 
-Workspace dataset storage defaults to 128 MiB of serialized rows, including Trash, and can be configured with `MAX_WORKSPACE_DATASET_BYTES`. Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file/request remains capped at 12 MiB, datasets at 300,000 rows and 1,000 columns, and ZIP extraction has expansion limits. The preview step does not persist data. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
+Workspace dataset storage defaults to 128 MiB of serialized rows, including Trash, and can be configured with `MAX_WORKSPACE_DATASET_BYTES`. Uploads have no cumulative count limit: users can repeatedly import the same or different files, and a multipart request can contain more than 25 files. Each file defaults to a 64 MiB cap (`MAX_UPLOAD_MB`), with multipart framing limited to 2 MiB over that cap. CSV/TSV, JSONL/NDJSON, and text/log files are parsed incrementally from temporary disk files; spreadsheet and binary formats use their existing guarded parsers. Datasets are limited to 300,000 rows and 1,000 columns, and ZIP extraction has expansion limits. The preview step does not persist data and redacts sensitive fields and formula-like text. The API stores normalized row objects and inferred profile metadata in the current workspace state snapshot; it is not a Parquet/DuckDB columnar engine. XLS/XLSX/ODS parsing uses the patched `@e965/xlsx` fork; formulas are not evaluated or imported as values.
 
 ## Environment configuration
 
@@ -119,6 +119,7 @@ Copy `.env.example` to `.env` for local configuration. The API reads these value
 | `RESEND_API_KEY` | No | Resend server API key for password recovery email. |
 | `RESEND_FROM` | No | Verified Resend sender identity for recovery email. |
 | `PUBLIC_APP_URL` | No | Public HTTPS app origin used to build recovery links; required with both Resend settings. |
+| `MAX_UPLOAD_MB` | No | Per-file upload cap in MiB; defaults to `64`, accepts integers from 1 to 1024. Configure the reverse proxy body limit to at least this value plus 2 MiB. |
 
 To enable Supabase persistence, apply `supabase/migrations/20261226000000_app_state_store.sql` followed by `supabase/migrations/20270102000000_app_state_revision_cas.sql`. The revision migration is required by the current API; it adds compare-and-swap writes to prevent silent stale-snapshot overwrites. A concurrent write conflict returns a retryable `409` and requires the client to reload. The separate `20261225000000_workspace_security.sql` migration is a schema foundation and is not connected to the current Node authentication flow. Without Supabase settings the API starts with empty in-memory state. When Supabase is configured, `/health` reports `supabase-ready` or `supabase-unavailable` and includes a persistence status. Production startup requires persistence by default. Local development can set `PERSISTENCE_REQUIRED=false` to keep the API available in degraded memory mode during an outage.
 
@@ -164,4 +165,4 @@ Sign-in, account creation and invitation acceptance share a dark split layout wi
 
 The workspace uses a shared sage-and-ink token system with role identity accents, responsive typography, 44px primary controls, and reduced-motion support. Admin navigation prioritizes access and audit, Analyst navigation prioritizes sources and queries, and Stakeholder navigation prioritizes published reports and questions. Other permitted tools are available under **More workspace tools**. Reports can be read by expanding the original card in place.
 
-See [Frontend design and implementation report](docs/FRONTEND_DESIGN.md) for tokens, component contracts, all ten interaction principles, modified files, and browser-check instructions. Run `npm run check` and `npm test` for strict types, production build, and regressions; this repository has no configured standalone lint script.
+See [Frontend design and implementation report](docs/FRONTEND_DESIGN.md) for tokens, component contracts, all ten interaction principles, modified files, and browser-check instructions. Run `npm run check` for syntax and TypeScript validation, `npm run build` for the production bundle, `npm test` for regressions, and `npm run lint` for Oxlint.

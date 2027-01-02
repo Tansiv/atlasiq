@@ -97,6 +97,7 @@ const processHandle = spawn("node", ["backend/server.mjs"], {
     PORT: String(PORT),
     HOST: "127.0.0.1",
     SESSION_SECRET: "test-only-session-secret-not-for-use",
+    MAX_UPLOAD_MB: "1",
     SUPABASE_URL: "",
     SUPABASE_SERVICE_ROLE_KEY: "",
     GEMINI_API_KEY: "",
@@ -108,6 +109,7 @@ let adminCookie = "";
 let adminUserId = "";
 let analystCookie = "";
 let analystUserId = "";
+let privateDatasetId = "";
 let stakeholderCookie = "";
 let ledgerDatasetId = "";
 const test = async (name, fn) => {
@@ -477,7 +479,9 @@ try {
     assert.equal(sql.json.result.query_hash.length, 64);
     assert.equal((await req("/api/query/sql", { method: "POST", cookie: analystCookie, body: { sql: "SELECT category, COUNT(*) AS records FROM ledger" } })).status, 400);
     assert.equal((await req("/api/query/sql", { method: "POST", cookie: analystCookie, body: { sql: "DROP TABLE ledger" } })).status, 403);
-    assert.equal((await req("/api/datasets/upload", { method: "POST", cookie: analystCookie, body: { filename: "bad.xlsm", content: "macro" } })).status, 400);
+    const macroUpload = await req("/api/datasets/upload", { method: "POST", cookie: analystCookie, body: { filename: "bad.xlsm", content: "macro" } });
+    assert.equal(macroUpload.status, 415);
+    assert.equal(macroUpload.json.error.code, "MACROS_NOT_ALLOWED");
   });
 
   await test("Stakeholders access shared reports but not raw workspace data", async () => {
@@ -695,6 +699,14 @@ try {
   });
 
   await test("Previews and imports multipart files with schema overrides, cleaning, and join suggestions", async () => {
+    const policy = await req("/api/datasets/upload-policy", { cookie: analystCookie });
+    assert.equal(policy.status, 200);
+    assert.equal(policy.json.max_file_mb, 1);
+    const oversizedUpload = await multipart("/api/datasets/upload", analystCookie, {}, {
+      filename: "over-limit.csv", mimeType: "text/csv", content: Buffer.alloc(1024 * 1024 + 1, 97),
+    });
+    assert.equal(oversizedUpload.status, 413, JSON.stringify(oversizedUpload.json));
+    assert.equal(oversizedUpload.json.error.code, "UPLOAD_TOO_LARGE");
     const profileCsv = "user_id,amount,status\nu-10, 25 ,active\nu-10,25,active\nu-11,50,inactive\n";
     const preview = await multipart("/api/datasets/upload?preview=1", analystCookie, {}, {
       filename: "upload_profile.csv", mimeType: "text/csv", content: profileCsv,
@@ -702,6 +714,8 @@ try {
     assert.equal(preview.status, 200);
     assert.equal(preview.json.datasets[0].profile.row_count, 3);
     assert.equal(preview.json.datasets[0].profile.columns.find((column) => column.name === "user_id").semantic_type, "identifier");
+    assert.equal(preview.json.datasets[0].overview.schema_summary.row_count, 3);
+    assert.ok(Array.isArray(preview.json.datasets[0].overview.starter_charts));
     const imported = await multipart("/api/datasets/upload", analystCookie, {
       type_overrides: JSON.stringify({ upload_profile: { status: "categorical" } }),
     }, { filename: "upload_profile.csv", mimeType: "text/csv", content: profileCsv });
@@ -722,11 +736,41 @@ try {
     const ledgerAfterClean = await req(`/api/datasets/${ledgerDatasetId}`, { cookie: analystCookie });
     assert.equal(ledgerAfterClean.json.dataset.profile.archetype, "Relational Multi-Table");
 
+    const privateCsv = "email,notes,formula\nalice@example.com,ghp_abcdefghijklmnopqrstuvwxyz,\"=SUM(1,2)\"\n";
+    const privatePreview = await multipart("/api/datasets/upload?preview=1", analystCookie, {}, {
+      filename: "private_fields.csv", mimeType: "text/csv", content: privateCsv,
+    });
+    assert.equal(privatePreview.status, 200);
+    assert.equal(privatePreview.json.datasets[0].profile.columns.some((column) => column.name === "email"), false);
+    assert.equal(privatePreview.json.datasets[0].sample_rows[0].email, "[redacted]");
+    assert.equal(privatePreview.json.datasets[0].sample_rows[0].notes, "[redacted]");
+    assert.equal(privatePreview.json.datasets[0].sample_rows[0].formula, "'=SUM(1,2)");
+    assert.equal(privatePreview.json.datasets[0].overview.recommended_kpis.some((kpi) => kpi.column === "email"), false);
+    const privateImport = await multipart("/api/datasets/upload", analystCookie, {}, {
+      filename: "private_fields.csv", mimeType: "text/csv", content: privateCsv,
+    });
+    assert.equal(privateImport.status, 201);
+    privateDatasetId = privateImport.json.dataset.id;
+    const privateDetail = await req(`/api/datasets/${privateDatasetId}`, { cookie: analystCookie });
+    assert.equal(privateDetail.json.dataset.profile.columns.some((column) => column.name === "email"), false);
+    assert.equal(privateDetail.json.sample_rows[0].email, "[redacted]");
+    assert.equal(privateDetail.json.sample_rows[0].formula, "'=SUM(1,2)");
     const badMime = await multipart("/api/datasets/upload", analystCookie, {}, {
       filename: "wrong.csv", mimeType: "application/pdf", content: "id\n1\n",
     });
-    assert.equal(badMime.status, 400);
+    assert.equal(badMime.status, 415);
     assert.equal(badMime.json.error.code, "INVALID_MIME_TYPE");
+    const unsupported = await multipart("/api/datasets/upload", analystCookie, {}, {
+      filename: "wrong.exe", mimeType: "application/octet-stream", content: "binary",
+    });
+    assert.equal(unsupported.status, 415);
+    assert.equal(unsupported.json.error.code, "UNSUPPORTED_FILE_TYPE");
+    const uploadAudit = await req("/api/audit", { cookie: adminCookie });
+    assert.ok(uploadAudit.json.events.some((event) => event.action === "dataset.uploaded" && Number(event.bytes_processed) > 0 && Number(event.rows_ingested) > 0));
+    assert.ok(uploadAudit.json.events.some((event) => event.action === "dataset.previewed" && Number(event.bytes_processed) > 0 && Number(event.rows_ingested) > 0));
+    assert.ok(uploadAudit.json.events.some((event) => event.action === "dataset.upload_rejected" && event.rejection_code === "INVALID_MIME_TYPE"));
+    assert.ok(uploadAudit.json.events.some((event) => event.action === "dataset.upload_rejected" && event.rejection_code === "UNSUPPORTED_FILE_TYPE"));
+    assert.ok(uploadAudit.json.events.some((event) => event.action === "dataset.upload_rejected" && event.rejection_code === "UPLOAD_TOO_LARGE"));
     const relations = await req("/api/datasets/relationships", { cookie: analystCookie });
     assert.equal(relations.status, 200);
     assert.ok(relations.json.relationships.some((relation) => relation.left_key === "id" && relation.right_key === "id"));
@@ -797,6 +841,7 @@ try {
       body: { name: "Outsider Owner", email: "outsider@northstar.test", password: "OutsiderSecure123!", workspace_name: "Outsider Workspace" },
     });
     const outsiderCookie = cookieOf(outsider);
+    assert.equal((await req(`/api/datasets/${privateDatasetId}`, { cookie: outsiderCookie })).status, 404);
     assert.deepEqual((await req("/api/datasets/trash", { cookie: outsiderCookie })).json.datasets, []);
     assert.equal((await req(`/api/datasets/${datasetId}/restore`, { method: "POST", cookie: outsiderCookie })).status, 404);
     assert.equal((await req(`/api/datasets/trash/${datasetId}`, { method: "DELETE", cookie: outsiderCookie })).status, 404);

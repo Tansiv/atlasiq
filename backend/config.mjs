@@ -19,10 +19,11 @@ export const CONFIG = {
   SESSION_SECRET: process.env.SESSION_SECRET ?? crypto.randomBytes(32).toString("hex"),
   SESSION_TTL_MS: 8 * 60 * 60 * 1000,
   REMEMBER_SESSION_TTL_MS: 30 * 24 * 60 * 1000,
-  // Keep the direct API limit aligned with the reverse proxy and multipart
-  // upload contract. A single request may contain multiple files, but the
-  // complete request remains bounded to 12 MiB.
+  // Keep JSON bodies tightly bounded; multipart files use the separate upload cap.
   MAX_BODY_BYTES: 12 * 1024 * 1024,
+  MAX_UPLOAD_MB: Number(process.env.MAX_UPLOAD_MB ?? 64),
+  MAX_UPLOAD_BYTES: Number(process.env.MAX_UPLOAD_MB ?? 64) * 1024 * 1024,
+  MAX_MULTIPART_BODY_BYTES: Number(process.env.MAX_UPLOAD_MB ?? 64) * 1024 * 1024 + 2 * 1024 * 1024,
   MAX_WORKSPACE_DATASET_BYTES: Number(process.env.MAX_WORKSPACE_DATASET_BYTES ?? 128 * 1024 * 1024),
   MAX_SQL_LIMIT: 500,
   MAX_SAMPLE_ROWS: 100,
@@ -50,6 +51,9 @@ CONFIG.PASSWORD_RECOVERY_ENABLED = recoveryConfig.every(Boolean);
 
 if (!Number.isSafeInteger(CONFIG.MAX_WORKSPACE_DATASET_BYTES) || CONFIG.MAX_WORKSPACE_DATASET_BYTES < 1) {
   throw new Error("MAX_WORKSPACE_DATASET_BYTES must be a positive integer.");
+}
+if (!Number.isSafeInteger(CONFIG.MAX_UPLOAD_MB) || CONFIG.MAX_UPLOAD_MB < 1 || CONFIG.MAX_UPLOAD_MB > 1024) {
+  throw new Error("MAX_UPLOAD_MB must be an integer between 1 and 1024.");
 }
 if (CONFIG.PERSISTENCE_REQUIRED && !CONFIG.SUPABASE_URL) {
   throw new Error("SUPABASE_URL is required when persistence is required.");

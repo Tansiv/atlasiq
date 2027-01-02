@@ -80,6 +80,7 @@ type DatasetProfile = {
   archetype?: string;
   duplicate_rows?: number;
   recommendations?: string[];
+  quality_score?: { overall: number; completeness: number; validity: number; uniqueness: number };
   columns: ProfileColumn[];
 };
 type UploadPreviewTable = {
@@ -88,10 +89,18 @@ type UploadPreviewTable = {
   format: string;
   columns: string[];
   profile: DatasetProfile & { row_count: number };
+  overview: {
+    schema_summary: { row_count: number; column_count: number; archetype: string; type_counts: Record<string, number> };
+    grain_candidates: { columns: string[]; distinct_count: number; row_coverage_pct: number }[];
+    anomalies: { duplicate_rows: number; schema_anomaly_count: number; high_null_columns: { name: string; null_pct: number }[]; outlier_columns: { name: string; count: number }[] };
+    recommended_kpis: { column: string; aggregations: string[]; observed_min: number | null; observed_max: number | null }[];
+    starter_charts: { type: string; xKey: string; seriesKeys: string[] }[];
+  };
   sample_rows: Record<string, unknown>[];
 };
 type UploadPreviewFile = { file: File; tables: UploadPreviewTable[] };
 type UploadPlan = { file: File; selectedTables: string[]; typeOverrides: Record<string, Record<string, string>> };
+type UploadProgress = { label: string; percent: number };
 type Relationship = {
   left_dataset_id: string;
   left_dataset_name: string;
@@ -193,6 +202,39 @@ async function api<T>(url: string, init: RequestInit = {}): Promise<T> {
   }
   if (response.headers.get("content-type")?.includes("application/json")) return response.json() as Promise<T>;
   return response.text() as Promise<T>;
+}
+
+function uploadWithProgress<T>(url: string, body: FormData, onProgress: (percent: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url);
+    request.withCredentials = true;
+    request.setRequestHeader("X-Requested-With", "AtlasIQ");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+    };
+    request.onerror = () => reject(new Error("Upload connection failed. Check your connection and retry."));
+    request.onabort = () => reject(new Error("Upload was interrupted. Retry when the connection is stable."));
+    request.onload = () => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(request.responseText);
+      } catch {
+        reject(new Error(`Upload returned an invalid response (${request.status}).`));
+        return;
+      }
+      if (request.status < 200 || request.status >= 300) {
+        const errorBody = payload && typeof payload === "object" ? (payload as { error?: { message?: unknown; code?: unknown } }).error : undefined;
+        const message = typeof errorBody?.message === "string" ? errorBody.message : `Upload failed (${request.status}).`;
+        const code = typeof errorBody?.code === "string" ? errorBody.code : undefined;
+        reject(new ApiResponseError(message, request.status, code));
+        return;
+      }
+      onProgress(100);
+      resolve(payload as T);
+    };
+    request.send(body);
+  });
 }
 
 async function optionalApi<T>(url: string, fallback: T): Promise<T> {
@@ -1021,11 +1063,11 @@ function Overview({ user, insight, reports, datasets, members, events, monitorRo
   </div>;
 }
 
-function Catalog({ datasets, user, onUpload, onInspect, onCombine, onDelete, onDeleteMany, onOpenTrash, trashCount, busy }: {
+function Catalog({ datasets, user, onUpload, onInspect, onCombine, onDelete, onDeleteMany, onOpenTrash, trashCount, busy, uploadMaxMb, uploadProgress }: {
   datasets: Dataset[]; user: User; onUpload: (files: FileList | null) => void;
   onInspect: (id: string) => void; onCombine: () => void; onDelete: (id: string, name: string) => void;
   onDeleteMany: (items: Pick<Dataset, "id" | "name">[]) => void;
-  onOpenTrash: () => void; trashCount: number; busy: boolean;
+  onOpenTrash: () => void; trashCount: number; busy: boolean; uploadMaxMb: number; uploadProgress: UploadProgress | null;
 }) {
   const [dragging, setDragging] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1078,11 +1120,12 @@ function Catalog({ datasets, user, onUpload, onInspect, onCombine, onDelete, onD
   }, [datasets]);
   return <div className="page-enter">
     <div className="page-title-row"><div><p className="overline">THE RAW MATERIAL</p><h1>Data catalog</h1><p className="page-lede">One trusted place for the datasets behind your decisions.</p></div>
-      <div className="welcome-actions">{can(user, "dataset:delete") && <AnimatedButton variant="secondary" onClick={onOpenTrash} aria-label="Open trash"><Trash2 size={15} /> Trash{trashCount > 0 && <span className="trash-count">{trashCount}</span>}</AnimatedButton>}{can(user, "dataset:combine") && <AnimatedButton variant="secondary" onClick={onCombine}><Plus size={16} /> Combine data</AnimatedButton>}{can(user, "dataset:upload") && <label className="button button-dark upload-button"><Upload size={15} />{busy ? "Preparing…" : "Add dataset"}<input type="file" accept=".csv,.tsv,.xlsx,.xls,.parquet,.feather,.sqlite,.db,.json,.jsonl,.xml,.yaml,.yml,.txt,.log,.md,.pdf,.zip" multiple disabled={busy} onChange={(event) => { onUpload(event.target.files); event.currentTarget.value = ""; }} /></label>}</div>
+      <div className="welcome-actions">{can(user, "dataset:delete") && <AnimatedButton variant="secondary" onClick={onOpenTrash} aria-label="Open trash"><Trash2 size={15} /> Trash{trashCount > 0 && <span className="trash-count">{trashCount}</span>}</AnimatedButton>}{can(user, "dataset:combine") && <AnimatedButton variant="secondary" onClick={onCombine}><Plus size={16} /> Combine data</AnimatedButton>}{can(user, "dataset:upload") && <label className="button button-dark upload-button"><Upload size={15} />{busy ? "Preparing…" : "Add dataset"}<input type="file" accept=".csv,.tsv,.xlsx,.xls,.ods,.parquet,.feather,.sqlite,.db,.json,.jsonl,.ndjson,.xml,.yaml,.yml,.txt,.log,.md,.pdf,.zip" multiple disabled={busy} onChange={(event) => { onUpload(event.target.files); event.currentTarget.value = ""; }} /></label>}</div>
     </div>
     {can(user, "dataset:upload") && <div className={`upload-dropzone ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); onUpload(event.dataTransfer.files); }}>
-      <span className="drop-icon"><Upload size={19} /></span><span><b>Drop files here to add data</b><small>CSV, TSV, Excel, Parquet, Feather, SQLite, JSON, XML, YAML, text, PDF, or ZIP · No upload-count cap · 12 MiB per file</small></span>
+      <span className="drop-icon"><Upload size={19} /></span><span><b>Drop files here to add data</b><small>CSV, TSV, Excel/ODS, Parquet, Feather, SQLite, JSON/JSONL/NDJSON, XML, YAML, text, PDF, or ZIP · No upload-count cap · {uploadMaxMb} MiB per file</small></span>
     </div>}
+    {uploadProgress && <div className="upload-progress" role="status" aria-live="polite"><span>{uploadProgress.label}</span><progress max="100" value={uploadProgress.percent}>{uploadProgress.percent}%</progress><b>{uploadProgress.percent}%</b></div>}
     <div className="catalog-summary"><div className="summary-cell"><span className="summary-icon"><Database size={17} /></span><span><b>{datasets.length}</b><small>Data sources</small></span></div><div className="summary-cell"><span className="summary-icon lavender"><Table2 size={17} /></span><span><b>{fmt.format(datasets.reduce((sum, dataset) => sum + dataset.row_count, 0))}</b><small>Total records</small></span></div><div className="summary-cell"><span className="summary-icon blue"><ShieldCheck size={17} /></span><span><b>{datasets.length ? Math.round(datasets.reduce((sum, dataset) => sum + dataset.quality_score.overall, 0) / datasets.length) : 0}%</b><small>Average data quality</small></span></div></div>
     <section ref={tableMotion} className="surface-card catalog-table-card"><div className="table-heading"><div><h2>Workspace data</h2><p>{canDelete ? "Select datasets for bulk actions. Search and sort update the registry immediately." : can(user, "dataset:upload") ? "Uploaded data is private to this workspace." : "Datasets shared with your workspace."}</p></div>{canDelete && <div className={selectedDatasets.length ? "catalog-selection-actions floating-selection" : "catalog-selection-actions"}>{selectedDatasets.length > 0 ? <><span className="tiny-tag">{selectedDatasets.length} selected</span><AnimatedButton variant="danger" onClick={() => onDeleteMany(selectedDatasets.map(({ id, name }) => ({ id, name })))} disabled={busy}><Trash2 size={15} /> Delete selected</AnimatedButton><AnimatedButton variant="ghost" onClick={() => setSelectedIds([])} disabled={busy}><X size={15} /> Clear selection</AnimatedButton></> : <span className="tiny-tag"><span /> Workspace registry</span>}</div>}</div>
       <div className="catalog-controls" aria-label="Filter datasets"><SearchField value={query} onChange={setQuery} placeholder="Search datasets or table names" label="Search datasets" /><label><span className="sr-only">Filter by format</span><select value={formatFilter} onChange={(event) => setFormatFilter(event.target.value)} aria-label="Filter by format"><option value="all">All formats</option>{formats.map((format) => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label><label><span className="sr-only">Filter by quality</span><select value={healthFilter} onChange={(event) => setHealthFilter(event.target.value as typeof healthFilter)} aria-label="Filter by data health"><option value="all">All health</option><option value="healthy">Healthy · 90%+</option><option value="review">Needs review</option></select></label><span className="control-result-count">{visibleDatasets.length} of {datasets.length}</span></div>
@@ -1114,11 +1157,12 @@ function TrashView({ datasets, user, onRestore, onPurge, onBack, busy }: {
   </div>;
 }
 
-function UploadReview({ items, busy, onCancel, onImport }: {
+function UploadReview({ items, busy, onCancel, onImport, uploadProgress }: {
   items: UploadPreviewFile[];
   busy: boolean;
   onCancel: () => void;
   onImport: (plans: UploadPlan[]) => void;
+  uploadProgress: UploadProgress | null;
 }) {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [overrides, setOverrides] = useState<Record<string, string>>({});
@@ -1147,7 +1191,16 @@ function UploadReview({ items, busy, onCancel, onImport }: {
             const tableKey = keyOf(fileIndex, table.table_name);
             const included = selected[tableKey] !== false;
             return <article className="upload-table-preview" key={tableKey}>
-              <label className="upload-table-heading"><input type="checkbox" checked={included} onChange={(event) => setSelected((current) => ({ ...current, [tableKey]: event.target.checked }))} /><span><b>{table.name}</b><small>{table.profile.archetype} · {fmt.format(table.profile.row_count)} rows · {table.profile.columns.length} columns</small></span></label>
+              <label className="upload-table-heading"><input type="checkbox" checked={included} onChange={(event) => setSelected((current) => ({ ...current, [tableKey]: event.target.checked }))} /><span><b>{table.name}</b><small>{table.profile.archetype} · {fmt.format(table.profile.row_count)} rows · {table.columns.length} columns</small></span></label>
+              <div className="upload-overview" aria-label={`${table.name} analytical overview`}>
+                <b>{table.overview.schema_summary.archetype}</b>
+                <span>{fmt.format(table.overview.schema_summary.row_count)} rows · {table.overview.schema_summary.column_count} columns · {table.profile.quality_score?.overall ?? 0}% quality</span>
+                <small>{Object.entries(table.overview.schema_summary.type_counts).map(([type, count]) => `${count} ${type}`).join(" · ") || "No non-sensitive columns to profile"}</small>
+                {table.overview.recommended_kpis.length > 0 && <small>Suggested measures: {table.overview.recommended_kpis.slice(0, 3).map((kpi) => kpi.column).join(", ")}</small>}
+                {table.overview.grain_candidates.length > 0 && <small>Possible record keys: {table.overview.grain_candidates.slice(0, 3).map((grain) => grain.columns.join(" + ")).join(", ")}</small>}
+                {table.overview.anomalies.high_null_columns.length > 0 && <small>Check missing values: {table.overview.anomalies.high_null_columns.slice(0, 3).map((column) => `${column.name} (${column.null_pct}%)`).join(", ")}</small>}
+                {table.overview.starter_charts.length > 0 && <small>Starter charts: {table.overview.starter_charts.map((chart) => `${chart.type} by ${chart.xKey}`).join(" · ")}</small>}
+              </div>
               <div className="upload-column-list">{table.profile.columns.map((column) => {
                 const overrideKey = `${tableKey}:${column.name}`;
                 return <label className="upload-column-type" key={column.name}><span><b>{column.name}</b><small>{column.semantic_type} · {column.null_pct}% missing</small></span><select aria-label={`Detected type for ${column.name}`} value={overrides[overrideKey] ?? ""} onChange={(event) => setOverrides((current) => ({ ...current, [overrideKey]: event.target.value }))}><option value="">Automatic: {column.semantic_type}</option>{["numerical", "categorical", "temporal", "identifier", "text", "geospatial"].map((kind) => <option value={kind} key={kind}>{kind}</option>)}</select></label>;
@@ -1157,7 +1210,8 @@ function UploadReview({ items, busy, onCancel, onImport }: {
           })}
         </section>)}
       </div>
-      <div className="upload-review-actions"><span>Only selected tables are imported. Large files are limited to 25,000 rows per table.</span><AnimatedButton variant="ghost" onClick={onCancel} disabled={busy}><X size={15} /> Cancel</AnimatedButton><AnimatedButton variant="primary" loading={busy} onClick={() => onImport(plans)} disabled={busy || importCount === 0}>{!busy && <Upload size={15} />}{busy ? "Importing…" : `Import ${importCount} file${importCount === 1 ? "" : "s"}`}</AnimatedButton></div>
+      {uploadProgress && <div className="upload-progress" role="status" aria-live="polite"><span>{uploadProgress.label}</span><progress max="100" value={uploadProgress.percent}>{uploadProgress.percent}%</progress><b>{uploadProgress.percent}%</b></div>}
+      <div className="upload-review-actions"><span>Only selected tables are imported. Each table supports up to 300,000 rows.</span><AnimatedButton variant="ghost" onClick={onCancel} disabled={busy}><X size={15} /> Cancel</AnimatedButton><AnimatedButton variant="primary" loading={busy} onClick={() => onImport(plans)} disabled={busy || importCount === 0}>{!busy && <Upload size={15} />}{busy ? "Importing…" : `Import ${importCount} file${importCount === 1 ? "" : "s"}`}</AnimatedButton></div>
     </section>
   </div>;
 }
@@ -1243,10 +1297,10 @@ function ReportsView({ reports, user, hasDatasets, onGenerate, onGenerateDraft, 
   </div>;
 }
 
-function Assistant({ role, messages, onAsk, busy, hasData, datasetName, postgresAvailable, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge, userName, onClear }: {
+function Assistant({ role, messages, onAsk, busy, hasData, datasetName, datasets, activeDatasetId, onSelectDataset, postgresAvailable, canUpload, knowledgeDocuments, canManageKnowledge, onOpenCatalog, onAddKnowledge, onDeleteKnowledge, userName, onClear }: {
   role: Role;
   messages: ChatMessage[]; onAsk: (question: string, reporting?: ReportingRequest) => void; busy: boolean; hasData: boolean; canUpload: boolean;
-  datasetName?: string; postgresAvailable: boolean;
+  datasetName?: string; datasets: Dataset[]; activeDatasetId: string; onSelectDataset: (id: string) => void; postgresAvailable: boolean;
   knowledgeDocuments: KnowledgeDocument[]; canManageKnowledge: boolean; onOpenCatalog: () => void;
   onAddKnowledge: (document: { title: string; source: string; content: string }) => Promise<boolean>;
   onDeleteKnowledge: (id: string) => void;
@@ -1328,6 +1382,7 @@ function Assistant({ role, messages, onAsk, busy, hasData, datasetName, postgres
             {!source && !sourceError && <small role="status">Loading reporting tables…</small>}
             {sourceError && <div role="alert">{sourceError} <button type="button" onClick={() => { setSourceError(""); setSourceRetry((attempt) => attempt + 1); }}>Retry</button></div>}
           </>}
+          {!useReporting && datasets.length > 1 && <label>Workspace dataset<select value={activeDatasetId} disabled={busy} onChange={(event) => onSelectDataset(event.target.value)}>{datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}</select></label>}
           <div className="assistant-reporting-context">
             <small className="ai-ready">{useReporting ? source ? `${source.schema}${table ? `.${table}` : ""}` : "PostgreSQL reporting" : datasetName ?? "Workspace evidence"}</small>
             {useReporting && <small> {activeFilters.length ? `Active filter · ${activeFilters[0].column} = ${activeFilters[0].value}` : "No active filters"}</small>}
@@ -1698,6 +1753,8 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
   const [queryResult, setQueryResult] = useState<QueryResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
+  const [uploadMaxMb, setUploadMaxMb] = useState(64);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [busyMember, setBusyMember] = useState("");
   const [toasts, setToasts] = useState<{ id: number; message: string }[]>([]);
   const toastId = useRef(0);
@@ -1893,29 +1950,48 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
 
   const prepareUploads = (files: FileList | null) => {
     if (!files) return;
+    const selectedFiles = Array.from(files);
     void runAction(async () => {
-      const previews: UploadPreviewFile[] = [];
-      for (const file of Array.from(files)) {
-        const formData = new FormData();
-        formData.append("file", file, file.name);
-        const preview = await api<{ datasets: UploadPreviewTable[] }>("/api/datasets/upload?preview=1", { method: "POST", body: formData });
-        previews.push({ file, tables: preview.datasets });
+      try {
+        const policy = await api<{ max_file_bytes: number; max_file_mb: number }>("/api/datasets/upload-policy");
+        setUploadMaxMb(policy.max_file_mb);
+        const tooLarge = selectedFiles.find((file) => file.size > policy.max_file_bytes);
+        if (tooLarge) throw new Error(`${tooLarge.name} exceeds the ${policy.max_file_mb} MiB per-file limit.`);
+        const previews: UploadPreviewFile[] = [];
+        for (const file of selectedFiles) {
+          const formData = new FormData();
+          formData.append("file", file, file.name);
+          setUploadProgress({ label: `Previewing ${file.name}`, percent: 0 });
+          const preview = await uploadWithProgress<{ datasets: UploadPreviewTable[] }>("/api/datasets/upload?preview=1", formData, (percent) => {
+            setUploadProgress({ label: `Previewing ${file.name}`, percent });
+          });
+          previews.push({ file, tables: preview.datasets });
+        }
+        setUploadReview(previews);
+      } finally {
+        setUploadProgress(null);
       }
-      setUploadReview(previews);
     }, "Preview ready. Review the detected data before importing.");
   };
 
   const importUploads = (plans: UploadPlan[]) => void runAction(async () => {
-    for (const plan of plans) {
-      if (!plan.selectedTables.length) continue;
-      const formData = new FormData();
-      formData.append("file", plan.file, plan.file.name);
-      formData.append("selected_sheets", JSON.stringify(plan.selectedTables));
-      formData.append("type_overrides", JSON.stringify(plan.typeOverrides));
-      await api("/api/datasets/upload", { method: "POST", body: formData });
+    try {
+      for (const plan of plans) {
+        if (!plan.selectedTables.length) continue;
+        const formData = new FormData();
+        formData.append("file", plan.file, plan.file.name);
+        formData.append("selected_sheets", JSON.stringify(plan.selectedTables));
+        formData.append("type_overrides", JSON.stringify(plan.typeOverrides));
+        setUploadProgress({ label: `Importing ${plan.file.name}`, percent: 0 });
+        await uploadWithProgress("/api/datasets/upload", formData, (percent) => {
+          setUploadProgress({ label: `Importing ${plan.file.name}`, percent });
+        });
+      }
+      setUploadReview(null);
+      await refresh("");
+    } finally {
+      setUploadProgress(null);
     }
-    setUploadReview(null);
-    await refresh("");
   }, "Your data is ready to explore.");
 
     const addKnowledge = async (document: { title: string; source: string; content: string }) => {
@@ -2115,9 +2191,9 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
     if (loading && !insight) return <LoadingWorkspace />;
     if (view === "overview") return <><Overview user={user} insight={insight} reports={reports} datasets={datasets} members={members} events={events} monitorRole={monitoringRole} onSelectDataset={(id) => void refresh(id)} onMonitorRoleChange={(role) => { setMonitoringRole(role); void refresh(activeDatasetId, role); }} onGo={setView} onGenerate={generateReport} busy={actionBusy} />{user.role === "analyst" && <Assignments />}</>;
     if (view === "catalog" && showTrash) return <TrashView datasets={trashDatasets.filter(dataset => !deletingIds.includes(dataset.id))} user={user} onRestore={restoreDataset} onPurge={(id, name) => openDeleteConfirm(id, name, true)} onBack={() => setShowTrash(false)} busy={actionBusy} />;
-    if (view === "catalog") return <Catalog datasets={datasets.filter(dataset => !deletingIds.includes(dataset.id))} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} onDelete={(id, name) => openDeleteConfirm(id, name, false)} onDeleteMany={openBulkDeleteConfirm} onOpenTrash={() => { void loadTrash(); setShowTrash(true); }} trashCount={trashDatasets.length} busy={actionBusy} />;
+    if (view === "catalog") return <Catalog datasets={datasets.filter(dataset => !deletingIds.includes(dataset.id))} user={user} onUpload={prepareUploads} onInspect={inspectDataset} onCombine={openCombine} onDelete={(id, name) => openDeleteConfirm(id, name, false)} onDeleteMany={openBulkDeleteConfirm} onOpenTrash={() => { void loadTrash(); setShowTrash(true); }} trashCount={trashDatasets.length} busy={actionBusy} uploadMaxMb={uploadMaxMb} uploadProgress={uploadProgress} />;
     if (view === "reports") return <ReportsView reports={reports} user={user} hasDatasets={datasets.length > 0} onGenerate={() => generateReport("published")} onGenerateDraft={() => generateReport("draft")} onSaveDraft={saveReportDraft} onPublishDraft={publishReportDraft} onSetStatus={setReportStatus} onPublishVersion={publishReportVersion} busy={actionBusy} onDownload={downloadReport} />;
-    if (view === "assistant") return <Assistant role={user.role} messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} datasetName={insight?.dataset_name} postgresAvailable={Boolean(user.postgres_assistant)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} userName={user.name} onClear={() => setMessages([])} />;
+    if (view === "assistant") return <Assistant role={user.role} messages={messages} onAsk={ask} busy={actionBusy} hasData={Boolean(insight)} datasetName={insight?.dataset_name} datasets={datasets} activeDatasetId={activeDatasetId} onSelectDataset={(id) => void refresh(id)} postgresAvailable={Boolean(user.postgres_assistant)} canUpload={can(user, "dataset:upload")} knowledgeDocuments={knowledgeDocuments} canManageKnowledge={can(user, "assistant:manage_knowledge")} onOpenCatalog={() => setView("catalog")} onAddKnowledge={addKnowledge} onDeleteKnowledge={deleteKnowledge} userName={user.name} onClear={() => setMessages([])} />;
     if (view === "profile") return <ProfileView user={user} theme={theme} onToggleTheme={onToggleTheme} onSaved={onUserUpdated} />;
     if (view === "sql" && can(user, "sql:execute")) return <QueryStudio datasets={datasets} result={queryResult} onRun={runQuery} onExport={exportQuery} busy={actionBusy} />;
     if (view === "team" && can(user, "users:manage")) return <><Team members={members} user={user} onRoleChange={updateRole} busy={busyMember} onNotify={notify} /><Assignments members={members} /></>;
@@ -2181,7 +2257,7 @@ function AppShell({ user, onSignOut, signingOut, theme, onToggleTheme, onUserUpd
         </div>
       </section>
     </div>}
-    {uploadReview && <UploadReview items={uploadReview} busy={actionBusy} onCancel={() => setUploadReview(null)} onImport={importUploads} />}
+    {uploadReview && <UploadReview items={uploadReview} busy={actionBusy} onCancel={() => setUploadReview(null)} onImport={importUploads} uploadProgress={uploadProgress} />}
     {inspect && <div className="modal-backdrop drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setInspect(null); }}>
       <section className="surface-card detail-modal analysis-modal inspection-drawer" role="dialog" aria-modal="true" aria-labelledby="detail-title">
         <div className="modal-header"><div><p className="overline">DATA PROFILE</p><h2 id="detail-title">{inspect.dataset.name}</h2><p className="page-lede">{inspect.profile.archetype ?? "Cross-Sectional / Tabular"}</p></div><button className="icon-quiet" onClick={() => setInspect(null)} aria-label="Close"><X size={18} /></button></div>

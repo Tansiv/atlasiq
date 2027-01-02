@@ -2,6 +2,8 @@
 
 ## Done
 
+- Added workspace-scoped upload and deterministic dataset overviews for CSV, TSV, Excel/ODS, JSON/JSONL/NDJSON, and text/log files. Multipart files are staged with cleanup and streamed parsing for text formats; headers are normalized, previews formula-neutralized and redacted, and upload outcomes are audited. Added transfer progress, overview summaries, and an assistant dataset selector. Verified with `npm test`, `npm run check`, and `npm run lint`; manually checked upload preview/import and switching datasets in the browser. The automated browser suite was not run because `CHROME_PATH` is not configured.
+
 - Hardened assistant and knowledge requests with scoped SQL projections, masked provider context and responses, structured request events, strict JSON and tenant quotas. See [AI controls](ai-security-controls.md) for release checks and infrastructure dependencies.
 
 - Added the workspace-scoped PostgreSQL reporting assistant with Gemini role selection, bounded schema context, structured responses, read-only SQL previews, and accessible chart data. Live PostgreSQL and Google AI Studio verification requires a configured reporting workspace.
@@ -98,18 +100,21 @@
 
 ## In progress
 
-
 - Verify the additive snapshot CAS migration against the deployed Supabase project; live database access was unavailable during this implementation.
 - Replace process-local sessions and the single JSON snapshot before using multiple API instances or claiming high availability.
 - Dual-mode analytics follow-up: pinned custom charts and saved analysis/report lifecycle need durable normalized storage.
 
 ## Next
 
+- Add resumable/chunked uploads or durable background ingestion jobs before treating interrupted large transfers as recoverable.
+- Verify the upload path against configured proxy and persistence infrastructure, then define dataset retention and cleanup policy and review ISO control evidence.
 - Verify Supabase-backed startup, readiness, and revision-conflict recovery after applying the CAS migration.
 - Plan a normalized persistent store and shared session architecture before horizontal scaling.
 
 ## Known issues
 
+- Uploaded datasets remain row objects in the existing workspace snapshot/in-memory store, not materialized PostgreSQL tables or a Parquet/DuckDB analytical cache. A configured reverse proxy must allow `MAX_UPLOAD_MB + 2 MiB`; durable retention and cleanup policy for persisted datasets remain infrastructure follow-ups.
+- Uploads use one multipart request with browser transfer progress; resumable chunks and background job status are not implemented. Interrupted uploads must be retried from the beginning.
 - The configured Supabase endpoint was unreachable in the audit environment. Local `PERSISTENCE_REQUIRED=false` mode now starts with `/health` reporting degraded persistence.
 - The current system uses process-local sessions and a single JSON snapshot for optional persistence; CAS prevents silent stale writes but does not make the architecture multi-instance safe.
 - Pinned custom charts are session-local snapshots; reopening the analysis view clears them. Persisted normalized saved-report storage is not implemented.

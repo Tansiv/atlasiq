@@ -7,9 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CONFIG, ROLES, ROLE_CAPABILITIES, ROLE_META, ROLE_PORTAL } from "./config.mjs";
-import { combineDatasets, parseCsv, profileRows } from "./lib/analytics.mjs";
+import { combineDatasets, profileRows } from "./lib/analytics.mjs";
 import { normalizeAvatarUrl } from "./lib/avatar.mjs";
-import { detectRelationships, parseUpload, readMultipartUpload } from "./lib/ingestion.mjs";
+import { cleanupMultipartUpload, detectRelationships, parseUpload, parseUploadFile, readMultipartUpload } from "./lib/ingestion.mjs";
 import { buildExecutiveReportMarkdown, generateRoleInsights } from "./lib/insights.mjs";
 import { sendPasswordRecoveryEmail } from "./lib/emailDelivery.mjs";
 import {
@@ -114,8 +114,14 @@ function restoreState(state) {
   for (const [id, session] of state.sessions ?? []) {
     if (session.expires_at > Date.now()) sessions.set(id, session);
   }
-  for (const dataset of state.datasets ?? []) datasets.set(dataset.id, dataset);
-  for (const dataset of state.trash ?? []) trash.set(dataset.id, dataset);
+  for (const dataset of state.datasets ?? []) {
+    dataset.overview ??= buildDatasetOverview(dataset.columns, dataset.profile);
+    datasets.set(dataset.id, dataset);
+  }
+  for (const dataset of state.trash ?? []) {
+    dataset.overview ??= buildDatasetOverview(dataset.columns, dataset.profile);
+    trash.set(dataset.id, dataset);
+  }
   for (const workspace of state.workspaces ?? []) workspaces.set(workspace.id, workspace);
   for (const [token, invite] of state.pendingInvites ?? []) pendingInvites.set(token, invite);
   for (const document of state.knowledgeDocuments ?? []) knowledgeDocuments.set(document.id, document);
@@ -194,7 +200,7 @@ function findKeywordKnowledge(documents, workspaceId, query, limit = 5) {
     .slice(0, limit);
 }
 
-function addAudit(user, action, entityType, entityId, status = "succeeded") {
+function addAudit(user, action, entityType, entityId, status = "succeeded", details = {}) {
   auditEvents.unshift({
     id: `aud_${crypto.randomUUID().slice(0, 8)}`,
     ts: new Date().toISOString(),
@@ -205,6 +211,7 @@ function addAudit(user, action, entityType, entityId, status = "succeeded") {
     entity_type: entityType,
     entity_id: String(entityId),
     status,
+    ...details,
   });
   const workspaceId = user?.workspace_id ?? null;
   let retained = 0;
@@ -248,10 +255,73 @@ function summarizeDataset(d) {
     row_count: d.profile.row_count,
     column_count: d.profile.column_count,
     quality_score: d.profile.quality_score,
+    overview: d.overview,
     owner: d.owner,
     parent_ids: d.parent_ids,
     created_at: d.created_at,
   };
+}
+
+function buildDatasetOverview(columns, profile) {
+  const columnProfiles = (profile.columns ?? []).filter((column) => !sensitive(column.name));
+  const numeric = columnProfiles.filter((column) => column.semantic_type === "numerical" && !column.aggregation_excluded);
+  const temporal = columnProfiles.filter((column) => column.semantic_type === "temporal");
+  const categorical = columnProfiles.filter((column) => column.semantic_type === "categorical" && column.distinct_count > 1);
+  const schemaCounts = columnProfiles.reduce((counts, column) => {
+    counts[column.semantic_type] = (counts[column.semantic_type] ?? 0) + 1;
+    return counts;
+  }, {});
+  const highNullColumns = columnProfiles.filter((column) => column.null_pct >= 20).map(({ name, null_pct }) => ({ name, null_pct }));
+  const grainCandidates = columnProfiles
+    .filter((column) => column.semantic_type === "identifier" && column.distinct_count > 0)
+    .map(({ name, distinct_count }) => ({
+      columns: [name],
+      distinct_count,
+      row_coverage_pct: profile.row_count ? Math.round((distinct_count / profile.row_count) * 1000) / 10 : 0,
+    }));
+  const recommendedKpis = numeric.slice(0, 6).map(({ name, min, max }) => ({
+    column: name,
+    aggregations: ["sum", "average"],
+    observed_min: min,
+    observed_max: max,
+  }));
+  const starterCharts = [];
+  if (temporal.length && numeric.length) {
+    starterCharts.push({ type: "line", xKey: temporal[0].name, seriesKeys: [numeric[0].name] });
+  }
+  if (categorical.length && numeric.length) {
+    starterCharts.push({ type: "bar", xKey: categorical[0].name, seriesKeys: [numeric[0].name] });
+  }
+  return {
+    schema_summary: { row_count: profile.row_count, column_count: columns.length, archetype: profile.archetype, type_counts: schemaCounts },
+    grain_candidates: grainCandidates.slice(0, 8),
+    anomalies: {
+      duplicate_rows: profile.duplicate_rows,
+      schema_anomaly_count: profile.schema_anomaly_count,
+      high_null_columns: highNullColumns.slice(0, 12),
+      outlier_columns: columnProfiles.filter((column) => column.outlier_count > 0)
+        .map(({ name, outlier_count }) => ({ name, count: outlier_count })).slice(0, 12),
+    },
+    recommended_kpis: recommendedKpis,
+    starter_charts: starterCharts,
+  };
+}
+
+function safePreviewProfile(profile) {
+  return {
+    ...profile,
+    columns: (profile.columns ?? []).filter((column) => !sensitive(column.name)),
+  };
+}
+
+function safePreviewRows(columns, rows) {
+  return rows.map((row) => Object.fromEntries(columns.map((column) => {
+    const value = row[column];
+    if (sensitive(column)) return [column, value === null || value === undefined ? null : "[redacted]"];
+    if (typeof value !== "string") return [column, value ?? null];
+    const redacted = redact(value);
+    return [column, /^[\s]*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/.test(redacted) ? `'${redacted}` : redacted];
+  })));
 }
 
 function datasetFingerprint(columns, rows) {
@@ -288,11 +358,13 @@ function registerDataset({ name, tableName, format, rawBytes, columns, rows, own
     columns,
     rows,
     profile: profileRows(columns, rows),
+    overview: null,
     owner,
     workspace_id: workspaceId,
     parent_ids: parentIds,
     created_at: new Date().toISOString(),
   };
+  record.overview = buildDatasetOverview(columns, record.profile);
   datasets.set(id, record);
   stateDirty = true;
   return record;
@@ -883,19 +955,56 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
       return;
     }
 
+    if (pathname === "/api/datasets/upload-policy" && req.method === "GET") {
+      const user = requireCap(req, res, "dataset:upload");
+      if (!user) return;
+      sendJson(res, 200, { max_file_bytes: CONFIG.MAX_UPLOAD_BYTES, max_file_mb: CONFIG.MAX_UPLOAD_MB });
+      return;
+    }
+
     if (pathname === "/api/datasets/upload" && req.method === "POST") {
       const user = requireCap(req, res, "dataset:upload");
       if (!user) return;
       let uploadFiles;
       let fields = {};
-      let isPreview = urlObj.searchParams.get("preview") === "1";
+      const isPreview = urlObj.searchParams.get("preview") === "1";
+      const auditUploadRejection = (code, bytes = Number(req.headers["content-length"] ?? 0) || 0) => {
+        addAudit(user, "dataset.upload_rejected", "dataset", "upload", "failed", {
+          bytes_processed: bytes,
+          rows_ingested: 0,
+          rejection_code: code,
+        });
+      };
       if (String(req.headers["content-type"] ?? "").toLowerCase().startsWith("multipart/form-data")) {
-        ({ files: uploadFiles, fields } = await readMultipartUpload(req, CONFIG.MAX_BODY_BYTES));
+        let multipart;
+        try {
+          multipart = await readMultipartUpload(req, CONFIG.MAX_UPLOAD_BYTES, {
+            spoolToDisk: true,
+            maxRequestBytes: CONFIG.MAX_MULTIPART_BODY_BYTES,
+          });
+        } catch (error) {
+          auditUploadRejection(error?.code ?? "INVALID_MULTIPART");
+          throw error;
+        }
+        ({ files: uploadFiles, fields } = multipart);
+        if (multipart.tempDirectory) {
+          let cleanupStarted = false;
+          const cleanup = () => {
+            if (cleanupStarted) return;
+            cleanupStarted = true;
+            void cleanupMultipartUpload(multipart.tempDirectory).catch(() => {
+              console.error("Could not remove a staged upload directory.");
+            });
+          };
+          res.once("finish", cleanup);
+          res.once("close", cleanup);
+        }
       } else {
         const body = await readJsonBody(req);
         const filename = path.basename(String(body.filename ?? "").replace(/\\/g, "/")).trim();
         if (path.extname(filename).toLowerCase() === ".xlsm") {
-          sendJson(res, 400, { error: { code: "MACROS_NOT_ALLOWED", message: "Macro-enabled .xlsm files are blocked." } });
+          auditUploadRejection("MACROS_NOT_ALLOWED");
+          sendJson(res, 415, { error: { code: "MACROS_NOT_ALLOWED", message: "Macro-enabled .xlsm files are blocked." } });
           return;
         }
         if (body.content_base64) {
@@ -912,22 +1021,26 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
         try {
           return JSON.parse(String(fields[fieldName] ?? JSON.stringify(fallback)));
         } catch {
+          auditUploadRejection("INVALID_UPLOAD_OPTIONS");
           throw { status: 400, code: "INVALID_UPLOAD_OPTIONS", message: `Upload option '${fieldName}' must contain valid JSON.` };
         }
       };
       const selectedSheetsValue = readFieldJSON("selected_sheets", []);
       if (!Array.isArray(selectedSheetsValue) || selectedSheetsValue.some((name) => typeof name !== "string")) {
+        auditUploadRejection("INVALID_UPLOAD_OPTIONS");
         sendJson(res, 400, { error: { code: "INVALID_UPLOAD_OPTIONS", message: "Selected worksheets or tables must be a list of names." } });
         return;
       }
       const typeOverrides = readFieldJSON("type_overrides", {});
       if (!typeOverrides || typeof typeOverrides !== "object" || Array.isArray(typeOverrides)) {
+        auditUploadRejection("INVALID_UPLOAD_OPTIONS");
         sendJson(res, 400, { error: { code: "INVALID_UPLOAD_OPTIONS", message: "Column type overrides must be an object." } });
         return;
       }
       const nestedOverrides = Object.values(typeOverrides).every((value) => value && typeof value === "object" && !Array.isArray(value));
       const flatOverrides = Object.values(typeOverrides).every((value) => typeof value === "string");
       if (!nestedOverrides && !flatOverrides) {
+        auditUploadRejection("INVALID_UPLOAD_OPTIONS");
         sendJson(res, 400, { error: { code: "INVALID_UPLOAD_OPTIONS", message: "Type overrides must map tables and columns to supported types." } });
         return;
       }
@@ -936,16 +1049,31 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
       const parsedTables = [];
       for (const upload of uploadFiles) {
         if (path.extname(upload.filename).toLowerCase() === ".xlsm") {
-          sendJson(res, 400, { error: { code: "MACROS_NOT_ALLOWED", message: "Macro-enabled .xlsm files are blocked." } });
+          auditUploadRejection("MACROS_NOT_ALLOWED", upload.size ?? upload.bytes?.length ?? 0);
+          sendJson(res, 415, { error: { code: "MACROS_NOT_ALLOWED", message: "Macro-enabled .xlsm files are blocked." } });
           return;
         }
-        let fileTables = await parseUpload({
-          ...upload,
-          selectedSheets: [".xlsx", ".xls"].includes(path.extname(upload.filename).toLowerCase()) ? selectedSheets : [],
-        });
+        let fileTables;
+        try {
+          fileTables = upload.path
+            ? await parseUploadFile({
+              filename: upload.filename,
+              filePath: upload.path,
+              mimeType: upload.mimeType,
+              selectedSheets: [".xlsx", ".xls", ".ods"].includes(path.extname(upload.filename).toLowerCase()) ? selectedSheets : [],
+            })
+            : await parseUpload({
+              ...upload,
+              selectedSheets: [".xlsx", ".xls", ".ods"].includes(path.extname(upload.filename).toLowerCase()) ? selectedSheets : [],
+            });
+        } catch (error) {
+          auditUploadRejection(error?.code ?? "INVALID_FILE_CONTENT", upload.size ?? upload.bytes?.length ?? 0);
+          throw error;
+        }
         if (selectedSheets.length && fileTables.length > 1) {
           fileTables = fileTables.filter((table) => selectedSheets.includes(table.tableName));
           if (!fileTables.length) {
+            auditUploadRejection("INVALID_TABLE_SELECTION");
             sendJson(res, 400, { error: { code: "INVALID_TABLE_SELECTION", message: "Choose at least one detected table from the upload." } });
             return;
           }
@@ -953,7 +1081,7 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
         parsedTables.push(...fileTables.map((table) => ({
           ...table,
           sourceFilename: upload.filename,
-          rawBytes: upload.bytes.length,
+          rawBytes: upload.size ?? upload.bytes.length,
         })));
       }
       const overrideEntries = nestedOverrides ? Object.entries(typeOverrides) : [["*", typeOverrides]];
@@ -961,6 +1089,7 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
         const matchingTables = parsedTables.filter((table) => nestedOverrides ? table.tableName === tableName : true);
         for (const [columnName, type] of Object.entries(overrides)) {
           if (!allowedTypes.has(type) || !matchingTables.some((table) => table.columns.includes(columnName))) {
+            auditUploadRejection("INVALID_TYPE_OVERRIDE");
             sendJson(res, 400, { error: { code: "INVALID_TYPE_OVERRIDE", message: `Invalid type override for column '${columnName}'.` } });
             return;
           }
@@ -970,26 +1099,38 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
         ? (typeOverrides[table.tableName] ?? {})
         : typeOverrides;
       if (isPreview) {
+        const previewProfiles = parsedTables.map((table) => profileRows(table.columns, table.rows, overridesFor(table)));
         const previewTables = parsedTables.map((table, index) => ({
           id: `preview_${index}`,
           name: table.name,
           columns: table.columns,
           rows: table.rows,
         }));
+        addAudit(user, "dataset.previewed", "dataset", "upload", "succeeded", {
+          bytes_processed: uploadFiles.reduce((sum, upload) => sum + (upload.size ?? upload.bytes?.length ?? 0), 0),
+          rows_ingested: parsedTables.reduce((sum, table) => sum + table.rows.length, 0),
+          tables_profiled: parsedTables.length,
+        });
         sendJson(res, 200, {
-          datasets: parsedTables.map((table) => ({
+          datasets: parsedTables.map((table, index) => ({
             name: table.name,
             table_name: table.tableName,
             format: table.format,
             columns: table.columns,
-            profile: profileRows(table.columns, table.rows, overridesFor(table)),
-            sample_rows: table.rows.slice(0, CONFIG.MAX_SAMPLE_ROWS),
+            profile: safePreviewProfile(previewProfiles[index]),
+            overview: buildDatasetOverview(table.columns, previewProfiles[index]),
+            sample_rows: safePreviewRows(table.columns, table.rows.slice(0, CONFIG.MAX_SAMPLE_ROWS)),
           })),
           relationships: detectRelationships([...workspaceDatasets(user.workspace_id), ...previewTables]),
         });
         return;
       }
-      checkDatasetQuota(user.workspace_id, parsedTables.reduce((sum, table) => sum + datasetStorageBytes(table.rows), 0));
+      try {
+        checkDatasetQuota(user.workspace_id, parsedTables.reduce((sum, table) => sum + datasetStorageBytes(table.rows), 0));
+      } catch (error) {
+        auditUploadRejection(error?.code ?? "WORKSPACE_DATASET_QUOTA");
+        throw error;
+      }
       const created = parsedTables.map((table) => registerDataset({
         name: table.name,
         tableName: table.tableName,
@@ -1002,8 +1143,13 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
       }));
       for (let index = 0; index < created.length; index++) {
         created[index].profile = profileRows(created[index].columns, created[index].rows, overridesFor(parsedTables[index]));
+        created[index].overview = buildDatasetOverview(created[index].columns, created[index].profile);
       }
-      for (const ds of created) addAudit(user, "dataset.uploaded", "dataset", ds.id);
+      for (const ds of created) addAudit(user, "dataset.uploaded", "dataset", ds.id, "succeeded", {
+        bytes_processed: ds.bytes,
+        rows_ingested: ds.profile.row_count,
+        source_type: ds.format,
+      });
       const relations = markRelationalProfiles(user.workspace_id);
       sendJson(res, 201, {
         dataset: summarizeDataset(created[0]),
@@ -1193,7 +1339,10 @@ async function dispatchRequest(req, res, pathname, urlObj, assistantRoute) {
           sendJson(res, 404, { error: { code: "DATASET_NOT_FOUND", message: "Dataset not found." } });
           return;
         }
-        sendJson(res, 200, { dataset: { ...summarizeDataset(scopedDs), profile: scopedDs.profile }, sample_rows: scopedDs.rows.slice(0, CONFIG.MAX_SAMPLE_ROWS) });
+        sendJson(res, 200, {
+          dataset: { ...summarizeDataset(scopedDs), profile: safePreviewProfile(scopedDs.profile) },
+          sample_rows: safePreviewRows(scopedDs.columns, scopedDs.rows.slice(0, CONFIG.MAX_SAMPLE_ROWS)),
+        });
         return;
       }
       if (req.method === "DELETE") {

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { once } from "node:events";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
 import * as XLSX from "@e965/xlsx";
@@ -9,7 +12,7 @@ import { PDFDocument } from "pdfkit";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import yazl from "yazl";
 
-import { parseUpload, readMultipartUpload } from "../lib/ingestion.mjs";
+import { cleanupMultipartUpload, parseUpload, parseUploadFile, readMultipartUpload } from "../lib/ingestion.mjs";
 import { profileRows } from "../lib/analytics.mjs";
 import { generateRoleInsights } from "../lib/insights.mjs";
 
@@ -38,10 +41,38 @@ async function makeZip() {
   return Buffer.concat(chunks);
 }
 
+async function makeZipEntry(name, content) {
+  const zip = new yazl.ZipFile();
+  zip.addBuffer(content, name);
+  const chunks = [];
+  zip.outputStream.on("data", (chunk) => chunks.push(chunk));
+  zip.end();
+  await once(zip.outputStream, "end");
+  return Buffer.concat(chunks);
+}
+
+async function makePathTraversalZip() {
+  const zip = await makeZipEntry("folder/aa/outside.csv", utf8("id\n1\n"));
+  const safeName = Buffer.from("folder/aa/outside.csv");
+  let offset = 0;
+  while ((offset = zip.indexOf(safeName, offset)) >= 0) {
+    zip.write("..", offset + Buffer.byteLength("folder/"), "ascii");
+    offset += safeName.length;
+  }
+  return zip;
+}
+
 const workbook = XLSX.utils.book_new();
 XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["order_id", "amount"], ["o-1", 42]]), "Orders");
 XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["customer_id", "city"], ["c-1", "Oslo"]]), "Customers");
+const formulaSheet = XLSX.utils.aoa_to_sheet([["calculation"], [2]]);
+formulaSheet.A2.f = "1+1";
+XLSX.utils.book_append_sheet(workbook, formulaSheet, "Formula");
 const xlsx = XLSX.write(workbook, { bookType: "xlsx", type: "buffer" });
+const ods = XLSX.write(workbook, { bookType: "ods", type: "buffer" });
+const emptyWorkbook = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(emptyWorkbook, XLSX.utils.aoa_to_sheet([]), "Empty");
+const emptyXlsx = XLSX.write(emptyWorkbook, { bookType: "xlsx", type: "buffer" });
 const legacyWorkbook = XLSX.utils.book_new();
 XLSX.utils.book_append_sheet(legacyWorkbook, XLSX.utils.aoa_to_sheet([["name"], ["legacy"]]), "Sheet1");
 const xls = XLSX.write(legacyWorkbook, { bookType: "biff8", type: "buffer" });
@@ -65,7 +96,8 @@ const fixtures = [
   ["notes.txt", utf8("First line\nSecond line"), { row_count: 2 }],
   ["events.log", utf8("started\nfinished"), { row_count: 2 }],
   ["readme.md", utf8("# Report\nA short summary."), { row_count: 2 }],
-  ["workbook.xlsx", xlsx, { tables: 2 }],
+  ["workbook.xlsx", xlsx, { tables: 3 }],
+  ["workbook.ods", ods, { tables: 3 }],
   ["legacy.xls", xls, { row_count: 1 }],
   ["metrics.parquet", parquetBytes, { row_count: 2 }],
   ["metrics.feather", arrowBytes, { row_count: 2 }],
@@ -85,6 +117,12 @@ for (const [filename, bytes, expected] of fixtures) {
 const selectedSheet = await parseUpload({ filename: "workbook.xlsx", bytes: xlsx, selectedSheets: ["Customers"] });
 assert.equal(selectedSheet.length, 1);
 assert.deepEqual(selectedSheet[0].columns, ["customer_id", "city"]);
+const formulaWorkbook = await parseUpload({ filename: "formula.xlsx", bytes: xlsx, selectedSheets: ["Formula"] });
+assert.equal(formulaWorkbook[0].rows[0].calculation, null);
+await assert.rejects(
+  parseUpload({ filename: "empty.xlsx", bytes: emptyXlsx }),
+  (error) => error.code === "EMPTY_WORKSHEET" && error.status === 422,
+);
 
 const nestedTables = await parseUpload({
   filename: "nested.json",
@@ -102,7 +140,19 @@ await assert.rejects(
 );
 await assert.rejects(
   parseUpload({ filename: "wrong.csv", bytes: utf8("id\n1\n"), mimeType: "application/pdf" }),
-  (error) => error.code === "INVALID_MIME_TYPE",
+  (error) => error.code === "INVALID_MIME_TYPE" && error.status === 415,
+);
+await assert.rejects(
+  parseUpload({ filename: "unknown.exe", bytes: utf8("binary") }),
+  (error) => error.code === "UNSUPPORTED_FILE_TYPE" && error.status === 415,
+);
+await assert.rejects(
+  parseUpload({ filename: "traversal.zip", bytes: await makePathTraversalZip() }),
+  (error) => error.status === 400,
+);
+await assert.rejects(
+  parseUpload({ filename: "expanded.zip", bytes: await makeZipEntry("expanded.csv", Buffer.alloc(100_000, 97)) }),
+  (error) => error.code === "ARCHIVE_EXPANSION_LIMIT",
 );
 await assert.rejects(
   parseUpload({ filename: "large.csv", bytes: utf8(`id\n${"1\n".repeat(300_001)}`) }),
@@ -122,11 +172,11 @@ const multipartPart = (filename, contents) => Buffer.concat([
   contents,
   utf8("\r\n"),
 ]);
-const assertMultipartRejected = async (body, maxBytes, code) => {
+const assertMultipartRejected = async (body, maxBytes, code, maxRequestBytes = maxBytes) => {
   const request = new PassThrough();
   request.headers = { "content-type": `multipart/form-data; boundary=${boundary}` };
   const upload = assert.rejects(
-    readMultipartUpload(request, maxBytes),
+    readMultipartUpload(request, maxBytes, { maxRequestBytes }),
     (error) => error.code === code && error.status === 413,
   );
   for (let offset = 0; offset < body.length; offset += 64 * 1024) {
@@ -140,7 +190,7 @@ const multipartEnd = utf8(`--${boundary}--\r\n`);
 await assertMultipartRejected(Buffer.concat([
   multipartPart("too-large.csv", Buffer.alloc(1_000_001, 97)),
   multipartEnd,
-]), 1_000_000, "UPLOAD_TOO_LARGE");
+]), 1_000_000, "UPLOAD_TOO_LARGE", 2_000_000);
 await assertMultipartRejected(Buffer.concat([
   multipartPart("first.csv", Buffer.alloc(800_000, 97)),
   multipartPart("second.csv", Buffer.alloc(800_000, 97)),
@@ -155,6 +205,38 @@ const manyFilesBody = Buffer.concat([
 const manyFilesUpload = readMultipartUpload(manyFilesRequest, 1_000_000);
 manyFilesRequest.end(manyFilesBody);
 assert.equal((await manyFilesUpload).files.length, 30);
+
+const stagedRequest = new PassThrough();
+stagedRequest.headers = { "content-type": `multipart/form-data; boundary=${boundary}` };
+stagedRequest.end(Buffer.concat([multipartPart("staged.csv", utf8("id,value\n1,42\n")), multipartEnd]));
+const stagedUpload = await readMultipartUpload(stagedRequest, 1_000_000, { spoolToDisk: true, maxRequestBytes: 2_000_000 });
+try {
+  const parsedStaged = await parseUploadFile({
+    filename: stagedUpload.files[0].filename,
+    filePath: stagedUpload.files[0].path,
+    mimeType: stagedUpload.files[0].mimeType,
+  });
+  assert.equal(parsedStaged[0].rows[0].value, "42");
+} finally {
+  await cleanupMultipartUpload(stagedUpload.tempDirectory);
+}
+await assert.rejects(access(stagedUpload.files[0].path));
+
+const streamingDirectory = await mkdtemp(join(tmpdir(), "atlasiq-stream-test-"));
+try {
+  const csvPath = join(streamingDirectory, "duplicate-headers.csv");
+  await writeFile(csvPath, `Order ID,Amount Value,amount value\n${Array.from({ length: 10_000 }, (_, index) => `${index},${index + 1},${index + 2}`).join("\n")}\n`);
+  const streamedCsv = await parseUploadFile({ filename: "duplicate-headers.csv", filePath: csvPath, mimeType: "text/csv" });
+  assert.deepEqual(streamedCsv[0].columns, ["order_id", "amount_value", "amount_value_2"]);
+  assert.equal(streamedCsv[0].rows.length, 10_000);
+  assert.equal(streamedCsv[0].rows[0].amount_value_2, "2");
+  const jsonlPath = join(streamingDirectory, "events.ndjson");
+  await writeFile(jsonlPath, '{"event_id":1,"status":"ok"}\n{"event_id":2,"status":"done"}\n');
+  const streamedJsonl = await parseUploadFile({ filename: "events.ndjson", filePath: jsonlPath, mimeType: "application/x-ndjson" });
+  assert.equal(streamedJsonl[0].rows.length, 2);
+} finally {
+  await rm(streamingDirectory, { recursive: true, force: true });
+}
 
 const profile = profileRows(["user_id", "created_at", "amount", "description"], [
   { user_id: "u1", created_at: "2026-01-02T03:04:00Z", amount: "10", description: "A few words." },

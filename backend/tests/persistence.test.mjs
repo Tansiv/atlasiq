@@ -103,7 +103,7 @@ if (mode) {
         assert.equal(upload.status, 413);
         assert.equal((await upload.json()).error.code, "WORKSPACE_DATASET_QUOTA");
         assert.deepEqual(await (await fetch(base + "/api/datasets", { headers })).json(), { datasets: [] });
-        assert.equal(writes, 1);
+        assert.equal(writes, 2, "The rejected upload's audit event is persisted.");
         const imported = await fetch(base + "/api/datasets/upload", { method: "POST", headers,
           body: JSON.stringify({ filename: "small.csv", content: "value\n10\n20\n" }) });
         assert.equal(imported.status, 201);
