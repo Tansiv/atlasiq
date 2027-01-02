@@ -7,7 +7,7 @@ const CHUNK_OVERLAP = 160;
 const MAX_DOCUMENT_CHARS = 100_000;
 
 function normalized(text) {
-  return String(text ?? "").replace(/\u0000/g, "").replace(/\s+/g, " ").trim();
+  return String(text ?? "").replaceAll("\0", "").replace(/\s+/g, " ").trim();
 }
 
 export function chunkText(input) {

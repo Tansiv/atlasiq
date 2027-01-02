@@ -118,6 +118,7 @@ test("reporting service bounds context, verifies chart rows, and keeps credentia
   const answer = await answerPostgresAssistant({ question: "Which teams?", role: "analyst", table: "orders",
     activeFilters: [{ column: "team", value: "a".repeat(201) }] }, { role: "analyst", workspace_id: CONFIG.ASSISTANT_WORKSPACE_ID });
   assert.deepEqual(answer.chartSpecs[0].rows, [{ team: "North", total: 12 }]);
+  assert.match(answer.sqlQueries[0].sql, /FROM \(SELECT "team"/);
   assert.equal(answer.sqlQueries[1].status, "blocked");
   assert.equal(answer.sqlQueries[1].sql, null);
   assert.match(answer.caveats.join(" "), /schema context was truncated.*filter context was truncated/);

@@ -18,10 +18,10 @@ export class AssistantError extends Error {
 
 export function validateAssistantSql(raw, context) {
   const reject = () => { throw new AssistantError(422, "SQL_BLOCKED", "Use a single read-only SELECT or WITH query with supported PostgreSQL functions and no comments."); };
-  if (typeof raw !== "string" || raw.length > 4000) reject();
+  if (typeof raw !== "string" || raw.length > 4000 || raw.includes("\0")) reject();
   const sql = raw.trim().replace(/;$/, "").trimEnd();
   // Tokenize quoted text separately so it cannot be mistaken for SQL syntax.
-  const lexer = /\s+|'(?:[^'\\\x00]|'')*'|"(?:[^"\\\x00]|"")*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[-+*/%=<>!~^|&(),.]/giy;
+  const lexer = /\s+|'(?:[^'\\]|'')*'|"(?:[^"\\]|"")*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[-+*/%=<>!~^|&(),.]/giy;
   const tokens = [];
   const positions = [];
   for (let index = 0; index < sql.length;) {
@@ -82,7 +82,9 @@ export function validateAssistantSql(raw, context) {
   }
   if (!edits.length) reject();
   currentAudit()?.tablesAccessed.push(...edits.map((edit) => edit.table));
-  return edits.reverse().reduce((query, edit) => query.slice(0, edit.start) + edit.text + query.slice(edit.end), sql);
+  const scoped = edits.reverse().reduce((query, edit) => query.slice(0, edit.start) + edit.text + query.slice(edit.end), sql);
+  if (scoped.length > 32000) reject();
+  return scoped;
 }
 
 let pool;
@@ -155,6 +157,7 @@ export async function executeAssistantSql(raw, context, user) {
       queryMode: "extended",
     });
     return {
+      sql,
       rows: rows.slice(0, ROW_LIMIT).filter(({ data }) => data !== null).map(({ data }) => data),
       truncated: rows.length > ROW_LIMIT || rows.some(({ data }) => data === null),
       empty: rows.length === 0,

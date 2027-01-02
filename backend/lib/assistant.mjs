@@ -161,7 +161,7 @@ export async function answerPostgresAssistant(body, user) {
     ...output,
     caveats: [...output.caveats, ...caveats],
     sqlQueries: output.sqlQueries.map((query, i) => ({
-      title: query.title, sql: ["verified", "empty"].includes(queryResults[i].status) ? query.sql : null,
+      title: query.title, sql: queryResults[i].sql ?? null,
       status: queryResults[i].status, truncated: queryResults[i].truncated,
     })),
     chartSpecs: output.chartSpecs.map((spec) => {
